@@ -19,11 +19,11 @@ import numpy as np
 
 # === Local Modules ===
 from utils import util
-from scripts import cli_config
+from scripts import cli_config, session
 from src.calibration import CameraCalibrator, MIN_CORNERS_PER_VIEW
 from utils.data_judgment import DataQualityJudge, CalibrationSample
 from src.charuco_detector import CharucoDetector
-from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig
+from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig, millimeters
 
 
 # Configure logging
@@ -540,6 +540,11 @@ def filter_existing_dataset(args: argparse.Namespace, detector: CharucoDetector)
     summary_path = os.path.join(report_dir, "filter_summary.json")
     judge.export_summary(summary_path)
 
+    # Keep the board/camera record with the images, so they can be calibrated like a session
+    metadata_path = os.path.join(args.input_dir, "report", "metadata.json")
+    if os.path.exists(metadata_path):
+        shutil.copy2(metadata_path, report_dir)
+
     logging.info(f"🎯 Filtering complete: {len(image_files)} -> {len(filtered_samples)} images")
     logging.info(f"📊 Reports saved: {heatmap_path}, {summary_path}")
 
@@ -633,8 +638,16 @@ def test_calibration(args: argparse.Namespace, calibrator: CameraCalibrator) -> 
     logging.info(f"✅ Undistorted images saved to {undistort_dir}")
 
 
+def _describe_board(board: Dict[str, Any]) -> str:
+    """Format board arguments for the log, with lengths in mm."""
+    marker = board["marker_length"]
+    marker_text = "auto" if marker is None else f"{marker * 1000:g} mm"
+    return (f"id {board['board_id']}, {board['x_squares']}x{board['y_squares']} squares, "
+            f"square {board['square_length'] * 1000:g} mm, marker {marker_text}")
+
+
 def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> None:
-    """Main function (``config``: values from config.yaml)."""
+    """Main function (``config``: values from the YAML config)."""
     # Parse command-line arguments
     parser = argparse.ArgumentParser(description="Camera calibration using Charuco boards")
 
@@ -642,8 +655,8 @@ def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> Non
     parser.add_argument('--board-id', type=int, default=0, help='Charuco board ID')
     parser.add_argument('--x-squares', type=int, default=7, help='Number of squares in X direction')
     parser.add_argument('--y-squares', type=int, default=7, help='Number of squares in Y direction')
-    parser.add_argument('--square-length', type=float, default=0.1, help='Square length in meters')
-    parser.add_argument('--marker-length', type=float, default=None, help='Marker length in meters (default: 75%% of square length)')
+    parser.add_argument('--square-length', type=millimeters, default='100', help='Square length in mm')
+    parser.add_argument('--marker-length', type=millimeters, default=None, help='Marker length in mm (default: 75%% of square length)')
 
     # Subparsers for different modes
     subparsers = parser.add_subparsers(dest='mode', help='Operation mode')
@@ -667,9 +680,10 @@ def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> Non
 
     # Calibrate mode
     calibrate_parser = subparsers.add_parser('calibrate', help='Calibrate camera from images')
-    calibrate_parser.add_argument('--input-dir', type=str, default='outputs/calibration_images', help='Input directory with calibration images')
+    session.add_session_args(calibrate_parser)
+    calibrate_parser.add_argument('--input-dir', type=str, default=None, help='Image folder to use instead of --session')
     calibrate_parser.add_argument('--pattern', type=str, default='*.png', help='File pattern for calibration images')
-    calibrate_parser.add_argument('--output-file', type=str, default='outputs/calibration.xml', help='Output file for calibration parameters')
+    calibrate_parser.add_argument('--output-file', type=str, default=None, help='Output file for calibration parameters (default: <session>/calib/calibration.xml)')
     calibrate_parser.add_argument('--fisheye', action='store_true', help='Assume fisheye camera model')
     calibrate_parser.add_argument('--wide-fov', action='store_true', help='Fisheye with FoV > ~160 deg (e.g. SH3): seed K from a central pinhole fit and drop corners > 85 deg off-axis (requires --fisheye)')
     calibrate_parser.add_argument('--undistort', action='store_true', help='Test calibration by undistorting images')
@@ -678,14 +692,38 @@ def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> Non
 
     # Filter mode
     filter_parser = subparsers.add_parser('filter', help='Filter existing dataset for diversity')
-    filter_parser.add_argument('--input-dir', type=str, default='outputs/calibration_images', help='Input directory with images to filter')
-    filter_parser.add_argument('--output-dir', type=str, default='outputs/filtered_images', help='Output directory for filtered images')
+    session.add_session_args(filter_parser)
+    filter_parser.add_argument('--input-dir', type=str, default=None, help='Image folder to use instead of --session')
+    filter_parser.add_argument('--output-dir', type=str, default=None, help='Output directory for filtered images (default: outputs/filtered_images/<session>)')
     filter_parser.add_argument('--target-samples', type=int, default=50, help='Target number of diverse samples')
 
     cli_config.configure(parser, config, "calibrate")
     args = parser.parse_args(argv)
     if args.mode == 'calibrate' and args.wide_fov and not args.fisheye:
         parser.error('--wide-fov requires --fisheye')
+
+    if args.mode in ('calibrate', 'filter'):
+        input_dir = args.input_dir or session.require_session(args)
+        logging.info(f"📁 Session: {input_dir}")
+
+        # The board recorded with the images beats the config; a flag typed on the CLI beats both
+        board = session.load_board(input_dir)
+        if board:
+            configured = {key: getattr(args, key) for key in board}
+            parser.set_defaults(**board)
+            args = parser.parse_args(argv)
+            used = {key: getattr(args, key) for key in board}
+            if used != configured:
+                logging.warning(f"⚠️ Using the board recorded in the session: {_describe_board(used)} "
+                                f"(config: {_describe_board(configured)})")
+        else:
+            logging.warning("⚠️ No report/metadata.json with the images - using the board from the config")
+
+        args.input_dir = input_dir
+        if args.mode == 'calibrate':
+            args.output_file = args.output_file or os.path.join(input_dir, "calib", "calibration.xml")
+        else:
+            args.output_dir = args.output_dir or os.path.join("outputs/filtered_images", os.path.basename(os.path.normpath(input_dir)))
 
     # Create configurations
     board_config = CharucoBoardConfig(

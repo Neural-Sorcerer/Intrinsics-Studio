@@ -1,21 +1,33 @@
-# Parameters for `python run.py <tool>`. Steps: see README.md.
-# CLI flags override these values. Paths are relative to the repo root.
+# Default parameters for `python run.py <tool>`. Steps: see README.md.
+# `--config <camera>` applies configs/<camera>.yaml on top; CLI flags override both.
+# Paths are relative to the repo root.
+
+
+# The camera to collect from and to check
+camera:
+  index: "15"                   # camera number (/dev/videoN) or video file
+  resolution: DMS               # see class Resolution
+  session_name: DMS-I07116530   # added to the session folder name; null = no suffix
+
+
+# Which images to calibrate, filter, check and visualize:
+# null = newest session of the camera above; or a session folder, or another session_name
+session: null
 
 
 # The printed ChArUco board. Must match the real one: measure square_length on the print.
+# `calibrate` and `filter` use the board recorded with the session instead, if there is one.
 board:
   board_id: 0               # 0 for a single board; board N uses the N-th block of marker ids
   x_squares: 5              # columns
   y_squares: 5              # rows
-  square_length: 0.12       # meters
-  marker_length: null       # meters; null = 75% of square_length
+  square_length: 120        # mm
+  marker_length: null       # mm; null = 75% of square_length
 
 
 # python run.py detect: live view, also used to check a calibration
 detect:
-  index: "15"               # camera number (/dev/videoN), video, image or image folder
-  resolution: DMS           # see class Resolution
-  camera_params: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530/calib_fisheye/calibration.xml  # null = approximate pose only
+  camera_params: null       # intrinsics .xml; null = the calibration of `session`
 
   # Overlays
   draw_charuco_corners: true              # green dots: detected corners
@@ -41,34 +53,21 @@ calibrate:
 
   # python run.py calibrate collect: record images into <output_dir>/session_<time>_<session_name>/
   collect:
-    index: "15"                           # camera number (/dev/videoN) or video file
-    resolution: DMS                       # see class Resolution
     output_dir: outputs/calibration_images
-    session_name: DMS-I07116530           # null = no suffix
     use_quality_judge: true               # keep only sharp, diverse views
     auto_save: true                       # save good views automatically; false = press `s`
     target_samples: 50                    # number of diverse views to aim for
     min_sharpness: 200.0                  # higher = stricter blur filter; 0 = off
 
-  # python run.py calibrate calibrate: compute intrinsics from ONE session folder
+  # python run.py calibrate calibrate: compute intrinsics, saved to <session>/calib/
   calibrate:
-    input_dir: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530
     pattern: "*.png"
-    output_file: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530/calib_fisheye/calibration.xml
     fisheye: false                        # true for a fisheye lens
     wide_fov: false                       # true for a fisheye above ~160 deg (needs fisheye: true)
-    undistort: false                      # also write undistorted images next to output_file
+    undistort: false                      # also write undistorted images to <session>/calib/undistorted/
     balance: 0.0                          # undistort: 0.0 = crop, 1.0 = keep the whole image
     simple: false                         # undistort: use cv2.undistort (pinhole only)
 
-  # python run.py calibrate filter: copy a small, diverse subset of a large session
+  # python run.py calibrate filter: copy a small, diverse subset to outputs/filtered_images/<session>/
   filter:
-    input_dir: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530
-    output_dir: outputs/filtered_images/session_2026-12-01_15-55-12_DMS-I07116530
     target_samples: 50
-
-
-# python run.py visualize: step through the corners used for calibration (any key = next, `q` = quit)
-visualize:
-  json: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530/calib_fisheye/calibration_corners.json
-  images: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530

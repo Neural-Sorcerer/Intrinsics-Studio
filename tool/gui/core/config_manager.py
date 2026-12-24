@@ -16,6 +16,9 @@ from dataclasses import dataclass, field, asdict
 # === Third-Party Libraries ===
 import yaml
 
+# === Local ===
+from configs.config import millimeters
+
 __all__ = [
     "CameraSettings",
     "BoardSettings",
@@ -42,7 +45,7 @@ class CameraSettings:
 
 @dataclass
 class BoardSettings:
-    """Charuco board geometry and marker dictionary."""
+    """Charuco board geometry (lengths in meters; the YAML and the panel use mm) and marker dictionary."""
 
     board_id: int = 0
     x_squares: int = 7
@@ -114,6 +117,9 @@ class AppConfig:
         """Return a plain, YAML-serialisable dict (tuples become lists)."""
         data = asdict(self)
         data["camera"]["resolution"] = list(self.camera.resolution)
+        for key in ("square_length", "marker_length"):
+            if data["board"][key] is not None:
+                data["board"][key] = round(data["board"][key] * 1000, 4)   # YAML is in mm
         return data
 
     @classmethod
@@ -129,6 +135,9 @@ class AppConfig:
 
         Returns:
             A fully populated :class:`AppConfig`
+
+        Raises:
+            ValueError: If a board length is below 1 mm (an old config in meters)
         """
         data = data or {}
 
@@ -141,9 +150,14 @@ class AppConfig:
         if isinstance(camera.resolution, list):
             camera.resolution = tuple(camera.resolution)
 
+        board = pick("board", BoardSettings)
+        for key in ("square_length", "marker_length"):
+            if board.get(key) is not None:
+                board[key] = millimeters(board[key])
+
         return cls(
             camera=camera,
-            board=BoardSettings(**pick("board", BoardSettings)),
+            board=BoardSettings(**board),
             calibration=CalibrationSettings(**pick("calibration", CalibrationSettings)),
             collection=CollectionSettings(**pick("collection", CollectionSettings)),
             visualization=VisualizationSettings(**pick("visualization", VisualizationSettings)),

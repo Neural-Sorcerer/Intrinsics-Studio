@@ -16,9 +16,9 @@ import cv2
 
 # === Local Modules ===
 from utils import util
-from scripts import cli_config
+from scripts import cli_config, session
 from src.charuco_detector import CharucoDetector
-from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig
+from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig, millimeters
 
 
 # Configure logging
@@ -184,12 +184,13 @@ def run_pipeline(args: argparse.Namespace,
 
 
 def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> None:
-    """Main function to run the Charuco detection pipeline (``config``: values from config.yaml)."""
+    """Main function to run the Charuco detection pipeline (``config``: values from the YAML config)."""
     # Parse command-line arguments
     parser = argparse.ArgumentParser(description="Charuco board detection for camera calibration")
     parser.add_argument('--index', default="6", type=str,
                         help='Camera index, video file path, image path, or a directory of images')
-    parser.add_argument('--camera-params', default=None, type=str, help='Path to camera calibration file')
+    parser.add_argument('--camera-params', default=None, type=str, help='Path to camera calibration file (default: the calibration of --session)')
+    session.add_session_args(parser)
     parser.add_argument('--resolution', type=str, default='HD', choices=['SS', 'SD', 'HD', 'FHD', 'UHD', 'OMS', 'SG5', 'SH3', 'DMS', 'SN2'], help='Camera resolution')
 
     # Visualization arguments
@@ -210,8 +211,8 @@ def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> Non
     parser.add_argument('--board-id', type=int, default=0, help='Charuco board ID')
     parser.add_argument('--x-squares', type=int, default=7, help='Number of squares in X direction')
     parser.add_argument('--y-squares', type=int, default=7, help='Number of squares in Y direction')
-    parser.add_argument('--square-length', type=float, default=0.1, help='Square length in meters')
-    parser.add_argument('--marker-length', type=float, default=None, help='Marker length in meters (default: 75%% of square length)')
+    parser.add_argument('--square-length', type=millimeters, default='100', help='Square length in mm')
+    parser.add_argument('--marker-length', type=millimeters, default=None, help='Marker length in mm (default: 75%% of square length)')
 
     # Output arguments
     parser.add_argument('--output-dir', default="outputs/charuco_detection", type=str, help='Output path')
@@ -219,6 +220,17 @@ def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> Non
     parser.add_argument('--save-all', action="store_true", default=False, help='Save all frames flag')
     cli_config.configure(parser, config, "detect")
     args = parser.parse_args(argv)
+
+    # A folder of images brings its own calibration and board
+    if os.path.isdir(args.index):
+        parser.set_defaults(session=args.index, **session.load_board(args.index))
+        args = parser.parse_args(argv)
+
+    if args.camera_params is None:
+        session_dir = session.find_session(args)
+        args.camera_params = session.find_calibration(session_dir) if session_dir else None
+        if args.camera_params is None:
+            logging.warning(f"⚠️ No calibration found for session '{args.session}' - the pose is only approximate")
 
     # Create configurations
     board_config = CharucoBoardConfig(

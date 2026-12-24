@@ -11,8 +11,8 @@ board:
   board_id: 0
   x_squares: 7
   y_squares: 5
-  square_length: 0.03       # meters
-  marker_length: null       # null -> 75% of square_length
+  square_length: 30         # mm
+  marker_length: null       # mm; null -> 75% of square_length
   dictionary: "DICT_6X6_1000"
 
 calibration:

@@ -4,7 +4,8 @@
     python run.py calibrate calibrate    # 2. compute the intrinsics
     python run.py detect                 # 3. check them on a live view or saved images
 
-Parameters come from ``config.yaml``; CLI flags override them. See README.md.
+Parameters come from ``configs/config.yaml``, plus ``configs/<camera>.yaml`` with
+``--config <camera>``. CLI flags override them. See README.md.
 """
 import sys
 import logging
@@ -63,8 +64,9 @@ def main():
                "try `python run.py <tool> -h` for its own options.",
     )
     parser.add_argument("tool", choices=list(tools), help="Which tool to run.")
-    parser.add_argument("--config", metavar="PATH",
-                        help=f"YAML config (default: {cli_config.DEFAULT_CONFIG} if present); CLI flags override it.")
+    parser.add_argument("--config", metavar="NAME",
+                        help=f"Camera config from {cli_config.CONFIG_DIR}/ (name or path), applied on top of "
+                             f"{cli_config.DEFAULT_CONFIG}; CLI flags override both.")
 
     # Parse only the tool name; forward the rest verbatim to the chosen tool so
     # its own argparse (including sub-commands) sees exactly what it expects.

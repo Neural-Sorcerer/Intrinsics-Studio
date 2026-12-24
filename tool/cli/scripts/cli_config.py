@@ -13,8 +13,9 @@ from typing import *
 # === Third-Party Libraries ===
 import yaml
 
-DEFAULT_CONFIG = "config.yaml"
-BOARD_TOOLS = ("detect", "calibrate")  # tools that take the shared `board:` section
+CONFIG_DIR = "configs"
+DEFAULT_CONFIG = os.path.join(CONFIG_DIR, "config.yaml")
+SECTIONS = ("camera", "board", "session", "detect", "calibrate", "visualize")
 
 
 def pop_config_path(argv: List[str]) -> Tuple[Optional[str], List[str]]:
@@ -36,27 +37,63 @@ def pop_config_path(argv: List[str]) -> Tuple[Optional[str], List[str]]:
     return path, rest
 
 
-def load_tool_config(path: Optional[str], tool: str) -> Dict[str, Any]:
-    """Load the section for ``tool`` (plus ``board:`` for detect/calibrate).
-
-    Without ``path`` the default ``config.yaml`` is used if it exists; an explicit
-    path that does not exist is an error.
-    """
-    if path is None:
-        if not os.path.exists(DEFAULT_CONFIG):
-            return {}
-        path = DEFAULT_CONFIG
-    elif not os.path.exists(path):
-        raise SystemExit(f"Config file not found: {path}")
-
-    with open(path) as f:
+def _read_config(path: str) -> Dict[str, Any]:
+    """Read a YAML config, rejecting unknown top-level sections."""
+    with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
+    unknown = set(cfg) - set(SECTIONS)
+    if unknown:
+        raise SystemExit(f"{path}: unknown section(s) {sorted(unknown)}, expected {list(SECTIONS)}")
     logging.info(f"⚙️  Config: {path}")
+    return cfg
 
-    section = dict(cfg.get(tool) or {})
-    if tool in BOARD_TOOLS:
-        section = {**(cfg.get("board") or {}), **section}
-    return section
+
+def _merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """Return ``base`` with ``override`` on top, merging nested sections key by key."""
+    merged = dict(base)
+    for key, value in override.items():
+        both_dicts = isinstance(value, dict) and isinstance(merged.get(key), dict)
+        merged[key] = _merge(merged[key], value) if both_dicts else value
+    return merged
+
+
+def load_tool_config(path: Optional[str], tool: str) -> Dict[str, Any]:
+    """Load the values for ``tool``: the default config with ``path`` (if given) on top.
+
+    ``path`` is a file or the name of one in ``configs/`` (``DMS`` == ``configs/DMS.yaml``).
+    The shared ``camera:``, ``board:`` and ``session:`` values are handed to every tool that
+    uses them; a value in the tool's own section wins.
+    """
+    cfg = _read_config(DEFAULT_CONFIG) if os.path.exists(DEFAULT_CONFIG) else {}
+    if path is not None:
+        if not os.path.isfile(path):
+            named = os.path.join(CONFIG_DIR, f"{path}.yaml")
+            if not os.path.isfile(named):
+                available = sorted(f[:-len(".yaml")] for f in os.listdir(CONFIG_DIR) if f.endswith(".yaml"))
+                raise SystemExit(f"Config not found: {path}. Available in {CONFIG_DIR}/: {', '.join(available)}")
+            path = named
+        cfg = _merge(cfg, _read_config(path))
+
+    camera, board = cfg.get("camera") or {}, cfg.get("board") or {}
+    section = cfg.get(tool) or {}
+    calibrate = cfg.get("calibrate") or {}
+    collect = {**camera, **(calibrate.get("collect") or {})}
+    session = {"session": cfg.get("session") or collect.get("session_name")}
+    if collect.get("output_dir"):
+        session["sessions_dir"] = collect["output_dir"]
+
+    if tool == "detect":
+        camera = {key: value for key, value in camera.items() if key != "session_name"}
+        return {**board, **camera, **session, **section}
+    if tool == "calibrate":
+        return {
+            **board,
+            **section,
+            "collect": collect,
+            "calibrate": {**session, **(section.get("calibrate") or {})},
+            "filter": {**session, **(section.get("filter") or {})},
+        }
+    return {**session, **section}
 
 
 def apply_config(parser: argparse.ArgumentParser, values: Dict[str, Any], where: str = "config") -> None:
@@ -85,8 +122,8 @@ def apply_config(parser: argparse.ArgumentParser, values: Dict[str, Any], where:
         elif value is not None and action.type is not None:
             try:
                 value = action.type(value)
-            except (TypeError, ValueError):
-                parser.error(f"{where}.{key}: invalid value {value!r}")
+            except (TypeError, ValueError) as error:
+                parser.error(f"{where}.{key}: invalid value {value!r} ({error})")
         if action.choices is not None and value not in action.choices:
             parser.error(f"{where}.{key}: {value!r} is not one of {list(action.choices)}")
         defaults[action.dest] = value

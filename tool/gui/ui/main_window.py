@@ -468,7 +468,12 @@ class MainWindow(QMainWindow):
             self, "Load config", str(DEFAULT_CONFIG_PATH.parent), "YAML files (*.yaml *.yml)"
         )
         if path:
-            self._apply_config(load_config(path))
+            try:
+                config = load_config(path)
+            except ValueError as error:
+                QMessageBox.warning(self, "Config error", str(error))
+                return
+            self._apply_config(config)
             self.statusBar().showMessage(f"Loaded config from {path}", 4000)
 
     @Slot()

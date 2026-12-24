@@ -56,18 +56,18 @@ class CalibrationPanel(TitledGroupBox):
         self._y_squares.setToolTip("Number of chessboard squares along the board's Y axis")
 
         self._square_length = TrimmedDoubleSpinBox()
-        self._square_length.setRange(0.001, 10.0)
-        self._square_length.setDecimals(4)
-        self._square_length.setSingleStep(0.005)
-        self._square_length.setSuffix(" m")
-        self._square_length.setValue(0.03)
-        self._square_length.setToolTip("Printed side length of one square, in metres")
+        self._square_length.setRange(1.0, 10000.0)
+        self._square_length.setDecimals(2)
+        self._square_length.setSingleStep(5.0)
+        self._square_length.setSuffix(" mm")
+        self._square_length.setValue(30.0)
+        self._square_length.setToolTip("Printed side length of one square, in mm")
 
         self._marker_length = TrimmedDoubleSpinBox()
-        self._marker_length.setRange(0.0, 10.0)
-        self._marker_length.setDecimals(4)
-        self._marker_length.setSingleStep(0.005)
-        self._marker_length.setSuffix(" m")
+        self._marker_length.setRange(0.0, 10000.0)
+        self._marker_length.setDecimals(2)
+        self._marker_length.setSingleStep(5.0)
+        self._marker_length.setSuffix(" mm")
         self._marker_length.setSpecialValueText("auto (75%)")   # shown when value == 0
         self._marker_length.setValue(0.0)
         self._marker_length.setToolTip("Printed side length of one marker; 0 = auto (75% of the square)")
@@ -156,14 +156,14 @@ class CalibrationPanel(TitledGroupBox):
     # --- Config round-tripping ---
 
     def get_board_settings(self) -> BoardSettings:
-        """Return the board geometry as a :class:`BoardSettings`."""
+        """Return the board geometry as a :class:`BoardSettings` (mm fields -> meters)."""
         marker = self._marker_length.value()
         return BoardSettings(
             board_id=self._board_id.value(),
             x_squares=self._x_squares.value(),
             y_squares=self._y_squares.value(),
-            square_length=self._square_length.value(),
-            marker_length=marker if marker > 0 else None,
+            square_length=self._square_length.value() / 1000,
+            marker_length=marker / 1000 if marker > 0 else None,
             dictionary=self._dictionary.currentText(),
         )
 
@@ -187,8 +187,8 @@ class CalibrationPanel(TitledGroupBox):
         self._board_id.setValue(board.board_id)
         self._x_squares.setValue(board.x_squares)
         self._y_squares.setValue(board.y_squares)
-        self._square_length.setValue(board.square_length)
-        self._marker_length.setValue(board.marker_length or 0.0)
+        self._square_length.setValue(board.square_length * 1000)
+        self._marker_length.setValue((board.marker_length or 0.0) * 1000)
         self._select_text(self._dictionary, board.dictionary)
         for widget in widgets:
             widget.blockSignals(False)

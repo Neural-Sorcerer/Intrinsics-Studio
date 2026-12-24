@@ -3,7 +3,7 @@ import cv2
 import json
 import argparse
 
-from scripts import cli_config
+from scripts import cli_config, session
 
 
 def _put_edged_text(image, text, org, font_scale, color, thickness, edge_color=(0, 0, 0)):
@@ -97,16 +97,24 @@ def visualize_corners(json_path, image_dir):
 
 def main(argv=None, config=None):
     parser = argparse.ArgumentParser(description="Visualize calibration corners from JSON")
-    parser.add_argument("--json", type=str,
-                        default="outputs/calibration_images_0/calibration_corners.json",
-                        help="Path to calibration_corners.json")
-    parser.add_argument("--images", type=str,
-                        default="outputs/calibration_images_0",
-                        help="Directory containing calibration images")
+    session.add_session_args(parser)
+    parser.add_argument("--json", type=str, default=None,
+                        help="Path to calibration_corners.json (default: the one in the session)")
+    parser.add_argument("--images", type=str, default=None,
+                        help="Image folder to use instead of --session")
     cli_config.configure(parser, config, "visualize")
     args = parser.parse_args(argv)
 
-    visualize_corners(args.json, args.images)
+    images = args.images or session.require_session(args)
+    json_path = args.json
+    if json_path is None:
+        calibration = session.find_calibration(images)
+        if calibration is None:
+            raise SystemExit(f"❌ {images} is not calibrated yet")
+        json_path = calibration.replace(".xml", "_corners.json")
+    print(f"Images: {images}\nCorners: {json_path}")
+
+    visualize_corners(json_path, images)
 
 
 if __name__ == "__main__":

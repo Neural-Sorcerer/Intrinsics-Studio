@@ -1,0 +1,18 @@
+# python run.py --config H140M-I08291220 <tool>
+# Everything not listed here comes from config.yaml.
+camera:
+  index: "14"
+  resolution: OMS
+  session_name: H140M-I08291220
+
+board:
+  x_squares: 7
+  y_squares: 7
+  square_length: 100   # mm
+
+calibrate:
+  collect:
+    min_sharpness: 400.0
+  calibrate:
+    fisheye: true
+    wide_fov: false

@@ -1,0 +1,18 @@
+# python run.py --config DMS-I07116530 <tool>
+# Everything not listed here comes from config.yaml.
+camera:
+  index: "15"
+  resolution: DMS
+  session_name: DMS-I07116530
+
+board:
+  x_squares: 5
+  y_squares: 5
+  square_length: 120   # mm
+
+calibrate:
+  collect:
+    min_sharpness: 200.0
+  calibrate:
+    fisheye: false
+    wide_fov: false

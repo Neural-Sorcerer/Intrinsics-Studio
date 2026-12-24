@@ -12,6 +12,14 @@ import cv2
 import numpy as np
 
 
+def millimeters(value: Union[str, float]) -> float:
+    """Convert a board length entered in mm to the meters used internally (and in saved files)."""
+    length = float(value)
+    if length < 1:
+        raise ValueError(f"{value} is below 1 mm; board lengths are in mm, not meters")
+    return length / 1000
+
+
 class Resolution:
     """Standard resolution presets."""
     SS: Tuple[int, int] = (640, 360)    # Small Screen
