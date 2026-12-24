@@ -1,23 +1,11 @@
-'''
-###########################################################################
-Intrinsics Studio - single entry point
-###########################################################################
+"""Intrinsics Studio - CLI entry point.
 
-Thin dispatcher over the tools in ``scripts/``. Each tool keeps its own CLI;
-run.py only selects which one to run and forwards the remaining arguments.
+    python run.py calibrate collect      # 1. record images from a camera
+    python run.py calibrate calibrate    # 2. compute the intrinsics
+    python run.py detect                 # 3. check them on a live view or saved images
 
-    python run.py detect    --index 0 --resolution HD
-    python run.py detect    --index data/ti_camera_input --save
-    python run.py calibrate collect   --index 0 --use-quality-judge --auto-save
-    python run.py calibrate calibrate --input-dir outputs/... --fisheye --undistort
-    python run.py visualize --json ... --images ...
-
-Use ``python run.py <tool> -h`` to see a tool's own options.
-
-Parameters can also live in ``config.yaml`` (loaded automatically from the repo root,
-or pass ``--config other.yaml``). A flag typed on the CLI overrides the config;
-``--no-<flag>`` turns off a switch the config turned on.
-'''
+Parameters come from ``config.yaml``; CLI flags override them. See README.md.
+"""
 import sys
 import logging
 import argparse
