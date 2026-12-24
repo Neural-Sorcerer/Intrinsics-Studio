@@ -1,0 +1,150 @@
+# =====================================================================================
+#  CLI configuration for `python run.py <tool> ...`
+# =====================================================================================
+#
+#  HOW IT WORKS
+#  - This file is loaded automatically from the repo root. Use another one with
+#        python run.py --config configs/sg5.yaml calibrate collect
+#  - Any flag typed on the command line OVERRIDES the value written here:
+#        python run.py detect --index 13 --resolution SG5     # ignores detect.index/resolution below
+#  - A switch (true/false) set to true here is turned off from the CLI with `--no-<flag>`:
+#        python run.py calibrate calibrate --no-undistort
+#  - Keys are the CLI flag names with `_` instead of `-` (`square_length` == `--square-length`).
+#    Unknown keys and invalid values stop the run with an error, so typos never pass silently.
+#  - Delete a key (or a whole section) to fall back to the built-in default.
+#  - ALL PATHS ARE USED EXACTLY AS WRITTEN (relative to the repo root, or absolute).
+#    Nothing is prefixed with `outputs/` behind your back - write `outputs/...` yourself.
+#
+#  TYPICAL WORKFLOW (one camera, e.g. SH3)
+#    1. python run.py calibrate collect      -> outputs/calibration_images/session_<time>_<name>/
+#    2. set calibrate.calibrate.input_dir / output_file to that session folder
+#       python run.py calibrate calibrate    -> <session>/calib_fisheye/calibration.xml (+ _corners.json)
+#    3. python run.py visualize              -> step through the detected corners per image
+#    4. set detect.camera_params to the new .xml
+#       python run.py detect                 -> live pose axes + reprojected points with your intrinsics
+#
+#  CAMERAS ON THIS MACHINE (CoaxCapture cards, per ~/CoaxCapture-CCG3/Driver/bash/pcie_init_card*.sh)
+#    card0  /dev/video0..2: OMS (2592x1800)   video3..5: SN2 RGB (1920x1080)   video6..7: SH3 (1920x1536)
+#    card1  /dev/video8..13: SG5 (2880x1860)   video14..15: DMS IR (1600x1300)
+#    Capture-card devices are detected automatically (raw UYVY decode). `resolution` MUST equal
+#    the size configured for that channel - the card always streams its native size.
+# =====================================================================================
+
+
+# -------------------------------------------------------------------------------------
+#  board: the printed ChArUco board. Shared by `detect` and every `calibrate` mode.
+#  MUST match the physical board, otherwise detection fails (wrong ids / dictionary) or
+#  the calibration scale is wrong (square_length).
+# -------------------------------------------------------------------------------------
+board:
+  board_id: 0               # which block of marker ids the board uses (board N = ids N*markers..); 0 for a single board
+  x_squares: 5              # squares along X (columns)
+  y_squares: 5              # squares along Y (rows)
+  square_length: 0.12        # side of ONE chessboard square, in meters - measure the print!
+  marker_length: null       # side of the ArUco marker inside a square, meters; null -> 75% of square_length
+
+
+# -------------------------------------------------------------------------------------
+#  detect: live/offline ChArUco detection with overlays.
+#    python run.py detect                                  # live camera from `index`
+#    python run.py detect --index outputs/calibration_images/session_X   # step through a folder
+#    python run.py detect --index video.mp4                # a video file
+#  Keys in the window: `q` quit, `f` freeze/unfreeze, `s` save the current frame (when save: true).
+#
+#  With camera_params set, the pose axes and the red reprojected points use YOUR
+#  intrinsics on the raw image (fisheye too): red dots sitting exactly on the green
+#  detected corners means the calibration is good. Without it, a synthetic 60 deg pinhole
+#  camera is assumed, so the pose is only approximate.
+# -------------------------------------------------------------------------------------
+detect:
+  index: "15"               # camera index ("14" -> /dev/video14) | video file | image | folder of images
+  resolution: DMS           # camera mode: SS, SD, HD, FHD, UHD, OMS(2592x1800), SG5(2880x1860), SH3(1920x1536), DMS(1600x1300), SN2(1920x1080)
+                            # for a capture-card channel it must be that channel's configured size
+  camera_params: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530/calib_fisheye/calibration.xml # outputs/calibration_images/session_2026-11-25_15-40-24/calib_fisheye/calibration.xml
+                            # intrinsics .xml from `calibrate calibrate` (pinhole or fisheye); null -> synthetic camera
+
+  # Overlays
+  draw_charuco_corners: true              # green corner dots + ids and amber marker outlines (pretty overlay)
+  draw_board_pose_cv2: true               # board pose axes: X red, Y green, Z blue (needs >= 6 corners)
+  project_points: true                    # red dots: board corners re-projected with the pose + intrinsics
+  draw_charuco_markers_cv2: false         # OpenCV's own marker drawing (debug)
+  draw_charuco_corners_cv2: false         # OpenCV's own corner drawing (debug)
+  use_estimate_pose_charuco_board: false  # pose via cv2.aruco.estimatePoseCharucoBoard instead of solvePnP
+
+  # Saving
+  output_dir: outputs/charuco_detection   # where saved frames go
+  save: false                             # true -> press `s` to save the current frame (raw + annotated)
+  save_all: false                         # true -> save EVERY frame (fills the disk fast)
+
+
+# -------------------------------------------------------------------------------------
+#  calibrate: python run.py calibrate <generate | collect | calibrate | filter>
+# -------------------------------------------------------------------------------------
+calibrate:
+
+  # ---- generate: printable board image --------------------------------------------
+  #   python run.py calibrate generate
+  #   python run.py calibrate --x-squares 9 --y-squares 6 generate --output-file outputs/board_9x6.png
+  #   (board size comes from the `board:` section; for printing prefer a vector PDF generator)
+  generate:
+    output_file: outputs/charuco_board.png
+    pixels_per_square: 300      # image resolution: pixels per square
+    margin_percent: 0.05        # white margin, fraction of the smaller board side
+
+  # ---- collect: record calibration images from a camera -----------------------------
+  #   python run.py calibrate collect                                   # uses everything below
+  #   python run.py calibrate collect --index 13 --resolution SG5 --session-name sg5_cam13
+  #   Every run creates a NEW folder: <output_dir>/session_<YYYY-MM-DD_HH-MM-SS>[_<session_name>]/
+  #   containing calib_XXXX.png and report/ (metadata.json = board + camera used, coverage heatmap, summary).
+  #   Quality mode: move the board slowly over the WHOLE image (centre, edges, corners), tilted
+  #   in different directions and at several distances, until the readiness panel says ready.
+  collect:
+    index: "15"                             # camera index (/dev/videoN) or a video file
+    resolution: DMS                         # SS, SD, HD, FHD, UHD, OMS, SG5, SH3, DMS, SN2
+    output_dir: outputs/calibration_images  # parent folder of the session folders
+    session_name: DMS-I07116530             # e.g. sh3_front -> session_2026-11-26_11-54-38_sh3_front; null -> no suffix
+    use_quality_judge: true                 # gate frames by sharpness + diversity (recommended)
+    auto_save: true                         # quality mode: keep every accepted view automatically (else press `s`)
+    target_samples: 50                      # how many diverse views the judge aims for
+    min_sharpness: 200.0                    # blur gate (variance of Laplacian); raise if you move fast, 0 = off
+
+  # ---- calibrate: compute intrinsics from a session ---------------------------------
+  #   python run.py calibrate calibrate                                 # uses everything below
+  #   python run.py calibrate calibrate --input-dir outputs/calibration_images/session_X \
+  #       --output-file outputs/calibration_images/session_X/calib_fisheye/calibration.xml
+  #   Pinhole (normal lens):    fisheye: false, wide_fov: false
+  #   Fisheye up to ~160 deg:   fisheye: true,  wide_fov: false     (e.g. OMS)
+  #   Fisheye > ~160 deg:       fisheye: true,  wide_fov: true      (SH3 ~190 deg)
+  #   Writes <output_file> (.xml intrinsics) + <name>_corners.json (per-image corners, for `visualize`).
+  #   Folders named report/ and undistorted/ inside input_dir are ignored.
+  calibrate:
+    input_dir: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530      # ONE session folder
+    pattern: "*.png"                                                     # which images to use
+    output_file: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530/calib_fisheye/calibration.xml
+                                                                         # keep it inside the session so runs don't overwrite each other
+    fisheye: false               # Kannala-Brandt fisheye model instead of pinhole
+    wide_fov: false              # FoV > ~160 deg: seed K from a central pinhole fit, drop corners > 85 deg off-axis (needs fisheye)
+    undistort: false             # after calibrating, write undistorted copies to <output dir>/undistorted/ as a visual check
+                                 #   for > 180 deg lenses the result is very stretched - ask for a fixed-FoV undistort instead
+    balance: 0.0                 # undistort: 0.0 = crop to valid pixels, 1.0 = keep the whole image (black borders)
+    simple: false                # undistort: cv2.undistort instead of remap maps (pinhole only)
+
+  # ---- filter: pick a diverse subset of an existing image folder ---------------------
+  #   python run.py calibrate filter
+  #   Useful when a session has hundreds of near-duplicate frames: keeps target_samples
+  #   diverse views, writes filtered_XXXX.png + report/ to output_dir, then calibrate on that.
+  filter:
+    input_dir: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530
+    output_dir: outputs/filtered_images/session_2026-12-01_15-55-12_DMS-I07116530
+    target_samples: 50
+
+
+# -------------------------------------------------------------------------------------
+#  visualize: step through the corners stored by `calibrate calibrate`
+#    python run.py visualize
+#    python run.py visualize --json <session>/calib_fisheye/calibration_corners.json --images <session>
+#  Any key = next image, `q` = quit.
+# -------------------------------------------------------------------------------------
+visualize:
+  json: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530/calib_fisheye/calibration_corners.json
+  images: outputs/calibration_images/session_2026-12-01_15-55-12_DMS-I07116530
