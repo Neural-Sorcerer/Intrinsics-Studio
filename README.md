@@ -17,18 +17,21 @@ pip install -e ".[all]"     # CLI only: pip install -e .
 
 Run everything from the repo root.
 
-**1. Create a config for the camera**: copy an existing one, e.g. `configs/DMS-I07116530.yaml`, to `configs/<camera>.yaml` and set:
+### 1. Create a config for the camera
+
+Copy an existing one, e.g. `configs/DMS-I07116530.yaml`, to `configs/<camera>.yaml` and set:
+
 - `camera`: `index` (/dev/videoN), `resolution`, `session_name` (use the camera name)
 - `board`: number of squares and the measured `square_length` in mm. It must match the printed board.
 - lens model:
 
-| Lens | `fisheye` | `wide_fov` |
-|---|---|---|
-| Normal | `false` | `false` |
-| Fisheye up to ~160° | `true` | `false` |
-| Fisheye above ~160° | `true` | `true` |
+| Lens                | `fisheye` | `wide_fov` |
+| ------------------- | --------- | ---------- |
+| Normal              | `false`   | `false`    |
+| Fisheye up to ~160° | `true`    | `false`    |
+| Fisheye above ~160° | `true`    | `true`     |
 
-**2. Collect images**
+### **2. Collect images**
 
 ```bash
 python run.py --config <camera> calibrate collect
@@ -38,7 +41,7 @@ Move the board slowly over the whole image, including edges and corners, with di
 Good views are saved automatically. Press `q` when the panel reports ready.
 Images go to `outputs/calibration_images/session_<time>_<session_name>/`.
 
-**3. Calibrate** the newest session of this camera
+### **3. Calibrate** the newest session of this camera
 
 ```bash
 python run.py --config <camera> calibrate calibrate
@@ -47,7 +50,7 @@ python run.py --config <camera> calibrate calibrate
 This writes `calibration.xml` (the intrinsics) and `calibration_corners.json` (the detected corners) to `<session>/calib/`.
 The log ends with the reprojection error in pixels; lower is better.
 
-**4. Check the result** on the live camera
+### **4. Check the result** on the live camera
 
 ```bash
 python run.py --config <camera> detect
@@ -58,12 +61,12 @@ To check on saved images, add `--index <session folder>`. Press `f` to pause, th
 
 ## Other commands
 
-| Command | What it does |
-|---|---|
-| `python run.py calibrate generate` | Create a board image |
-| `python run.py calibrate filter` | Copy a small, diverse subset of a session to `outputs/filtered_images/` |
-| `python run.py visualize` | Step through the corners used for calibration |
-| `python tool.py` | Open the GUI |
+| Command                            | What it does                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| `python run.py calibrate generate` | Create a board image                                                    |
+| `python run.py calibrate filter`   | Copy a small, diverse subset of a session to `outputs/filtered_images/` |
+| `python run.py visualize`          | Step through the corners used for calibration                           |
+| `python tool.py`                   | Open the GUI                                                            |
 
 Window keys: `q` quit · `s` save (`detect` needs `--save`) · `f` pause (`detect`) · `h` heatmap, `m` report (`collect`)
 
@@ -81,7 +84,7 @@ Window keys: `q` quit · `s` save (`detect` needs `--save`) · `f` pause (`detec
 
 ## Code layout
 
-```
+```text
 run.py                CLI entry point
 configs/              CLI parameters: defaults + one file per camera
 tool.py               GUI entry point
