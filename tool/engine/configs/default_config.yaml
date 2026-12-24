@@ -1,4 +1,4 @@
-# Default configuration for the Charuco Studio GUI.
+# Default configuration for the Intrinsics Studio GUI.
 # Load/save from the GUI (File menu) or edit by hand.
 
 camera:
@@ -32,7 +32,7 @@ collection:
   capture_interval: 1.0     # seconds between auto captures (plain mode)
   # Quality-guided collection (mirrors `run.py calibrate collect --use-quality-judge`)
   use_quality_judge: true
-  target_samples: 100
+  target_samples: 50
   min_sharpness: 400.0      # variance of Laplacian; 0 disables the blur gate
   auto_save: false          # auto-keep every accepted (diverse + sharp) view
   show_heatmap: false       # tint the live frame with the coverage heatmap

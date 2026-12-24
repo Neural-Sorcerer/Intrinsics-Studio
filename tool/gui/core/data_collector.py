@@ -134,7 +134,7 @@ class DataCollector:
         extra: dict | None = None,
     ) -> Path | None:
         """
-        Dump a ``metadata.json`` summarising the session.
+        Dump a ``report/metadata.json`` summarising the session.
 
         Args:
             camera: Camera settings used for the session
@@ -169,7 +169,8 @@ class DataCollector:
         if extra:
             metadata.update(extra)
 
-        path = self._session_dir / "metadata.json"
+        path = self._session_dir / "report" / "metadata.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as handle:
             json.dump(metadata, handle, indent=4)
         log.info("Wrote metadata to %s", path)

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intrinsics-studio"
+version = "1.0.0"
+description = "ChArUco board detection and camera calibration, GUI and CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "opencv-contrib-python==4.11.0.86",
+    "numpy",
+    "PyYAML",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+gui = [
+    "PySide6==6.11.3",  # 6.12.0 leaks None refs in QPainter -> "none_dealloc" crash on Python 3.11
+    "pyqtgraph",
+    "qt-material",
+]
+all = ["intrinsics-studio[gui]"]  # everything, the default installation
+
+[tool.setuptools]
+packages = []  # only installs the dependencies, the tools run from the repo root (run.py, tool.py)

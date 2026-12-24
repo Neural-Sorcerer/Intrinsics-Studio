@@ -20,6 +20,10 @@ class Resolution:
     FHD: Tuple[int, int] = (1920, 1080) # Full HD
     UHD: Tuple[int, int] = (3840, 2160) # Ultra HD (4K)
     OMS: Tuple[int, int] = (2592, 1800) # FishEye (5MP)
+    SG5: Tuple[int, int] = (2880, 1860) # SG5 camera
+    SH3: Tuple[int, int] = (1920, 1536) # SH3 camera
+    DMS: Tuple[int, int] = (1600, 1300) # DMSBBFAN IR camera
+    SN2: Tuple[int, int] = (1920, 1080) # SN2M4EFGD RGB camera
 
 
 @dataclass
@@ -28,7 +32,7 @@ class CharucoBoardConfig:
     board_id: int = 0
     x_squares: int = 7
     y_squares: int = 5
-    square_length: float = 0.12             # in meters
+    square_length: float = 0.03             # in meters (same default as the GUI/CLI)
     marker_length: Optional[float] = None   # in meters, defaults to 75% of square_length
     dictionary_type: int = cv2.aruco.DICT_6X6_1000
     

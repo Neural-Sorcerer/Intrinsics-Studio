@@ -68,6 +68,39 @@ def load_camera_params(file_path: str) -> Tuple[np.ndarray, np.ndarray]:
         raise ValueError(f"Error extracting camera parameters: {str(e)}")
 
 
+def is_capture_card(index: Union[int, str]) -> bool:
+    """Whether ``/dev/video<index>`` belongs to the CoaxCapture card (xdma_video driver).
+
+    The card streams raw UYVY at the size its channel is configured for (OMS, SG5, SH3, ...),
+    whatever format label V4L2 reports, so such devices are read through :func:`read_frame`.
+    """
+    try:
+        with open(f"/sys/class/video4linux/video{int(index)}/name") as f:
+            return f.read().startswith("xdma")
+    except (OSError, ValueError):
+        return False
+
+
+def read_frame(cap: cv2.VideoCapture, uyvy: bool = False) -> Tuple[bool, Optional[np.ndarray]]:
+    """Read one BGR frame, decoding raw UYVY when the capture was opened with CONVERT_RGB off.
+
+    The capture card (xdma_video, see :func:`is_capture_card`) reports 'YUYV' but sends UYVY
+    bytes, so OpenCV's own conversion swaps luma/chroma (green/purple, doubled edges).
+
+    Args:
+        cap: Opened capture; with ``uyvy`` it must have ``CAP_PROP_CONVERT_RGB`` set to 0
+        uyvy: Decode the raw buffer as UYVY
+
+    Returns:
+        ``(success, frame)`` like ``cap.read()``
+    """
+    success, frame = cap.read()
+    if success and uyvy:
+        width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        frame = cv2.cvtColor(frame.reshape(height, width, 2), cv2.COLOR_YUV2BGR_UYVY)
+    return success, frame
+
+
 def save_frame(
     original: np.ndarray,
     annotated: Optional[np.ndarray] = None,

@@ -30,6 +30,10 @@ RESOLUTION_PRESETS: dict[str, tuple[int, int]] = {
     "FHD (1920x1080)": Resolution.FHD,
     "UHD (3840x2160)": Resolution.UHD,
     "OMS (2592x1800)": Resolution.OMS,
+    "SG5 (2880x1860)": Resolution.SG5,
+    "SH3 (1920x1536)": Resolution.SH3,
+    "DMS (1600x1300)": Resolution.DMS,
+    "SN2 (1920x1080)": Resolution.SN2,
 }
 
 # Common V4L2 pixel formats a webcam is likely to expose.

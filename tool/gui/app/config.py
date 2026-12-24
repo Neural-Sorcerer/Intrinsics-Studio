@@ -21,7 +21,7 @@ __all__ = [
     "DEFAULT_THEME",
 ]
 
-APP_NAME = "Charuco Studio"
+APP_NAME = "Intrinsics Studio"
 ORG_NAME = "DeltaX"
 APP_VERSION = "0.1.0"
 

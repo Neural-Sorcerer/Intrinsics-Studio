@@ -14,8 +14,11 @@ camera worker and packages a :class:`JudgmentSnapshot` for the native Qt readine
 from __future__ import annotations
 
 # === Standard Libraries ===
+import json
 import logging
+from time import time
 from pathlib import Path
+from datetime import datetime
 from dataclasses import dataclass, field
 
 # === Third-Party Libraries ===
@@ -58,6 +61,7 @@ class QualityCollector:
         session_dir: Path,
         min_sharpness: float,
         target_samples: int,
+        metadata: dict | None = None,
     ) -> None:
         """
         Args:
@@ -66,9 +70,12 @@ class QualityCollector:
             session_dir: Existing folder to write ``calib_XXXX.png`` + reports into
             min_sharpness: Reject views blurrier than this (variance of Laplacian); 0 disables
             target_samples: Target number of diverse samples
+            metadata: Session provenance (camera/board settings) written as
+                ``report/metadata.json`` on finalize
         """
         self._detector = detector
         self._session_dir = session_dir
+        self._metadata = dict(metadata) if metadata else {}
         self._judge = DataQualityJudge(
             image_size=image_size,
             board=detector.board_config.board,
@@ -118,7 +125,7 @@ class QualityCollector:
 
         sample: CalibrationSample | None = None
         if (charuco_corners is not None) and (len(charuco_corners) > 0):
-            sample = self._judge.evaluate(charuco_corners, charuco_ids, timestamp=self._frame_id, image=frame)
+            sample = self._judge.evaluate(charuco_corners, charuco_ids, timestamp=time(), image=frame)
 
         annotated = self._judge.render_frame(display, sample, show_heatmap=show_heatmap, fps=fps)
         return annotated, sample
@@ -169,18 +176,39 @@ class QualityCollector:
         )
 
     def finalize(self) -> None:
-        """Write the final heatmap + JSON summary and retire the judge's workers.
+        """Write the final heatmap, JSON summary and session metadata; retire the judge.
 
         A session with no kept views (e.g. the pipeline was restarted by "Apply
         settings" before anything was collected) writes nothing, so those restarts
-        never litter the output folder with empty sessions.
+        never litter the output folder with empty sessions. Reports go into a
+        ``report/`` subfolder so the images stay a clean dataset for the
+        calibrate step (which globs ``*.png``).
         """
         self._judge.close()
         if self.count == 0:
             return
-        self._session_dir.mkdir(parents=True, exist_ok=True)
-        heatmap_path = self._session_dir / "final_heatmap.png"
-        self._judge.generate_heatmap(str(heatmap_path))   # heatmap + radar, saved together
-        self._judge.export_summary(str(self._session_dir / "collection_summary.json"))
+        report_dir = self._session_dir / "report"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        self._judge.generate_heatmap(str(report_dir / "final_heatmap.png"))   # heatmap + radar
+        self._judge.export_summary(str(report_dir / "collection_summary.json"))
+        self._write_metadata()
         progress = self._judge.get_progress_info()
         log.info("Collection complete: %d diverse samples", progress["accepted_samples"])
+
+    def _write_metadata(self) -> None:
+        """Record what the session was collected with, in the session's ``report/`` folder.
+
+        Without this, nothing ties the images to the board geometry / camera they
+        were collected with, and calibrating them later means re-typing (and
+        possibly mis-typing) the board parameters.
+        """
+        metadata = {
+            "created": datetime.now().isoformat(timespec="seconds"),
+            "frame_count": self.count,
+            **self._metadata,
+        }
+        path = self._session_dir / "report" / "metadata.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as handle:
+            json.dump(metadata, handle, indent=4)
+        log.info("Wrote metadata to %s", path)

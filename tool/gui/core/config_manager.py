@@ -77,7 +77,7 @@ class CollectionSettings:
 
     # Quality-guided collection (mirrors the CLI's `collect --use-quality-judge`).
     use_quality_judge: bool = True
-    target_samples: int = 100
+    target_samples: int = 50
     min_sharpness: float = 400.0            # variance of Laplacian; 0 disables the blur gate
     auto_save: bool = False                 # auto-keep every accepted (diverse+sharp) view
     show_heatmap: bool = False              # tint the live frame with the coverage heatmap

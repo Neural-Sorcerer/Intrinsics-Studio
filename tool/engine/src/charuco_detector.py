@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 # === Local Modules ===
-from src.calibration import CameraCalibrator
+from src.calibration import CameraCalibrator, WIDE_FOV_MAX_THETA_DEG
 from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig
 
 
@@ -105,8 +105,10 @@ class CharucoDetector:
             # Load camera parameters (modes such as 'collect'/'filter' don't define --camera-params)
             camera_params = getattr(self.args, "camera_params", None)
             if camera_params is None:
-                # Create synthetic camera parameters if not available
-                if (self.camera_matrix is None) and (self.dist_coeffs is None):
+                # Create synthetic camera parameters if not available. Only live-camera modes
+                # (detect/collect/GUI) have a resolution and need them for pose overlays;
+                # offline modes such as 'calibrate'/'filter' take the size from the images.
+                if (self.camera_matrix is None) and (self.dist_coeffs is None) and hasattr(self.args, "resolution"):
                     self.set_synthetic_camera_params(fov_deg=60)
             else:
                 params = CameraCalibrator.load_calibration_parameters(camera_params)
@@ -335,6 +337,41 @@ class CharucoDetector:
                                      color,
                                      2)
 
+    def _pose_inputs(self, charuco_corners: np.ndarray,
+                     charuco_ids: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Corners, K, D and a keep-mask to feed a pinhole pose solver.
+
+        A fisheye model has no pinhole equivalent, so its corners are undistorted to
+        normalized coordinates and solved with K = I and no distortion. Corners more than
+        WIDE_FOV_MAX_THETA_DEG off-axis (>180 deg lenses) cannot be put on that plane and
+        are left out, like in ``--wide-fov`` calibration. If the kept corners lie on one
+        board row/column (common at a fisheye edge) the pose is undefined: keep is all False.
+        """
+        keep = np.ones(len(charuco_corners), bool)
+        if self.fisheye:
+            radius = np.linalg.norm(charuco_corners.reshape(-1, 2) - self.camera_matrix[:2, 2], axis=1)
+            keep = radius <= self.camera_matrix[0, 0] * np.radians(WIDE_FOV_MAX_THETA_DEG)
+
+        board_xy = self.objpoints["inner-corners"][charuco_ids.flatten()[keep]].reshape(-1, 3)[:, :2]
+        spread = np.linalg.svd(board_xy - board_xy.mean(axis=0), compute_uv=False) if len(board_xy) >= 2 else [0, 0]
+        if spread[1] < 1e-3 * spread[0] or spread[0] == 0:
+            keep[:] = False
+
+        if self.fisheye:
+            corners = charuco_corners.reshape(-1, 1, 2).astype(np.float64)[keep]
+            normalized = cv2.fisheye.undistortPoints(corners, self.camera_matrix, self.dist_coeffs) if keep.any() else corners
+            return normalized, np.eye(3), np.zeros((4, 1)), keep
+        return charuco_corners[keep], self.camera_matrix, self.dist_coeffs, keep
+
+    def _project(self, points: np.ndarray, rvec: np.ndarray, tvec: np.ndarray) -> np.ndarray:
+        """Project 3D board points into the (raw) image with the loaded camera model."""
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 1, 3)
+        if self.fisheye:
+            projected, _ = cv2.fisheye.projectPoints(points, rvec, tvec, self.camera_matrix, self.dist_coeffs)
+        else:
+            projected, _ = cv2.projectPoints(points, rvec, tvec, self.camera_matrix, self.dist_coeffs)
+        return projected.reshape(-1, 2)
+
     def estimate_pose_CharucoBoard(self,
                                    charuco_corners: np.ndarray,
                                    charuco_ids: np.ndarray
@@ -361,12 +398,15 @@ class CharucoDetector:
             return False, None, None
 
         try:
+            corners, camera_matrix, dist_coeffs, keep = self._pose_inputs(charuco_corners, charuco_ids)
+            if keep.sum() < 6:  # its internal DLT needs >= 6 points
+                return False, None, None
             success, rvec, tvec = cv2.aruco.estimatePoseCharucoBoard(
-                charuco_corners,
-                charuco_ids,
+                corners.astype(np.float32),
+                charuco_ids[keep],
                 self.board_config.board,
-                self.camera_matrix,
-                self.dist_coeffs,
+                camera_matrix,
+                dist_coeffs,
                 None,
                 None
             )
@@ -402,16 +442,19 @@ class CharucoDetector:
             (self.dist_coeffs is None) or
             (charuco_corners is None) or
             (charuco_ids is None) or
-            (len(charuco_corners) < 4)
+            (len(charuco_corners) < 6)  # solvePnP's DLT needs >= 6 points
         ):
             return False, None, None
 
         try:
+            corners, camera_matrix, dist_coeffs, keep = self._pose_inputs(charuco_corners, charuco_ids)
+            if keep.sum() < 6:
+                return False, None, None
             success, rvec, tvec = cv2.solvePnP(
-                self.objpoints["temp"],
-                charuco_corners,
-                self.camera_matrix,
-                self.dist_coeffs,
+                self.objpoints["temp"][keep],
+                corners,
+                camera_matrix,
+                dist_coeffs,
                 None,
                 None,
                 flags=cv2.SOLVEPNP_ITERATIVE
@@ -452,8 +495,7 @@ class CharucoDetector:
                            [axis_length, 0, 0],
                            [0, axis_length, 0],
                            [0, 0, axis_length]]).reshape(-1, 3)
-        pts, _ = cv2.projectPoints(axis, rvec, tvec, self.camera_matrix, self.dist_coeffs)
-        pts = pts.reshape(-1, 2).astype(int)
+        pts = self._project(axis, rvec, tvec).astype(int)
         origin = tuple(pts[0])
         colors = [(0, 0, 255), (0, 255, 0), (255, 0, 0)]  # X=red, Y=green, Z=blue (BGR)
 
@@ -486,23 +528,7 @@ class CharucoDetector:
             color: Color to draw points (BGR)
             radius: Radius of points to draw
         """
-        if self.fisheye:
-            proj_points, _ = cv2.fisheye.projectPoints(
-                self.objpoints[objpoints_type],
-                rvec,
-                tvec,
-                self.camera_matrix,
-                self.dist_coeffs,
-            )
-        else:
-            proj_points, _ = cv2.projectPoints(
-                self.objpoints[objpoints_type],
-                rvec,
-                tvec,
-                self.camera_matrix,
-                self.dist_coeffs,
-            )
-        proj_points = proj_points.reshape(-1, 2)
+        proj_points = self._project(self.objpoints[objpoints_type], rvec, tvec)
         
         # Draw projected points
         for p in proj_points:
@@ -579,17 +605,9 @@ class CharucoDetector:
         Args:
             frame: Input frame to process
         """
-        # Undistort image if fisheye model is used
-        if self.fisheye:
-            calibrator = CameraCalibrator(self, fisheye=self.fisheye)
-            calibrator.camera_matrix = self.camera_matrix
-            calibrator.dist_coeffs = self.dist_coeffs
-            frame, new_camera_matrix = calibrator.undistort_image(frame, 0.0)
-            new_image_size = frame.shape[:2][::-1]
-            
-            # Reset camera parameters
-            self.reset_camera_params(new_image_size, new_camera_matrix)
-        
+        # Fisheye intrinsics work on the raw frame: pose from undistorted points,
+        # overlays via cv2.fisheye.projectPoints (see _pose_inputs / _project).
+
         # Detect Charuco board
         charuco_corners, charuco_ids, marker_corners, marker_ids = self.detect_board(frame)
         

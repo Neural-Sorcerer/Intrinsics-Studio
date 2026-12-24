@@ -6,17 +6,21 @@ It can be used to collect calibration data, perform calibration, and save calibr
 # === Standard Libraries ===
 import os
 import glob
+import json
 import logging
 import argparse
 from typing import *
 from time import time
+from datetime import datetime
 
 # === Third-Party Libraries ===
 import cv2
 import numpy as np
 
 # === Local Modules ===
-from src.calibration import CameraCalibrator
+from utils import util
+from scripts import cli_config
+from src.calibration import CameraCalibrator, MIN_CORNERS_PER_VIEW
 from utils.data_judgment import DataQualityJudge, CalibrationSample
 from src.charuco_detector import CharucoDetector
 from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig
@@ -31,31 +35,83 @@ logging.basicConfig(
 logging = logging.getLogger(__name__)
 np.set_printoptions(suppress=True, precision=14)
 
-# Every collected and calibrated artifact is rooted here, regardless of the
-# --output-dir / --output-file passed on the CLI (see _under_outputs).
-OUTPUT_ROOT = "outputs"
 
+def _session_dir(output_dir: str, name: Optional[str] = None) -> str:
+    """Resolve a fresh timestamped session folder under ``output_dir``.
 
-def _under_outputs(path: str) -> str:
-    """Redirect a relative output path under the top-level ``outputs/`` directory.
-
-    Whatever ``--output-dir`` / ``--output-file`` is given, the result is forced
-    to live under ``outputs/`` so every collected and calibrated artifact ends up
-    in one place. An absolute path is treated as a manual override and returned
-    unchanged.
+    Each run collects into its own subfolder so a re-run can never silently
+    overwrite (or mix into) a previous session. The folder is NOT created here -
+    it is created lazily on the first save, so aborted runs leave nothing behind.
 
     Args:
-        path: The output directory or file path from the CLI.
+        output_dir: Root output directory from the CLI.
+        name: Optional suffix: ``session_<timestamp>_<name>``
 
     Returns:
-        The path rooted under ``outputs/`` (or unchanged if absolute).
+        The session folder path.
     """
-    if os.path.isabs(path):
-        return path
-    normalized = os.path.normpath(path)
-    if normalized.split(os.sep)[0] == OUTPUT_ROOT:
-        return normalized
-    return os.path.join(OUTPUT_ROOT, normalized)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    return os.path.join(output_dir, f"session_{stamp}_{name}" if name else f"session_{stamp}")
+
+
+def _lock_focus(cap: cv2.VideoCapture) -> None:
+    """Disable autofocus for the collection session (best effort).
+
+    Autofocus physically changes the lens' focal length between frames, so a set
+    collected with it enabled mixes several different cameras into one
+    calibration. Some drivers expose no focus control at all - hence best effort.
+
+    Args:
+        cap: The opened capture device.
+    """
+    if cap.set(cv2.CAP_PROP_AUTOFOCUS, 0):
+        logging.info("🔒 Autofocus disabled for the session")
+    else:
+        logging.warning("⚠️ Could not disable autofocus — if the lens has AF, fix the focus manually")
+
+
+def _write_session_metadata(
+    session_dir: str,
+    args: argparse.Namespace,
+    resolution: Tuple[int, int],
+    frame_count: int,
+    collection: Dict[str, Any],
+) -> None:
+    """Record what the session was collected with, in its ``report/`` subfolder.
+
+    Without this, nothing ties the images to the board geometry / camera they
+    were collected with, and calibrating them later means re-typing (and
+    possibly mis-typing) the board parameters.
+
+    Args:
+        session_dir: The session folder the images were saved into.
+        args: CLI arguments (board geometry lives here).
+        resolution: The ACTUAL capture resolution.
+        frame_count: Number of saved images.
+        collection: Mode-specific collection settings to record.
+    """
+    metadata = {
+        "created": datetime.now().isoformat(timespec="seconds"),
+        "frame_count": frame_count,
+        "camera": {
+            "index": args.index,
+            "resolution": list(resolution),
+        },
+        "board": {
+            "board_id": args.board_id,
+            "x_squares": args.x_squares,
+            "y_squares": args.y_squares,
+            "square_length": args.square_length,
+            "marker_length": args.marker_length,
+        },
+        "collection": collection,
+    }
+    report_dir = os.path.join(session_dir, "report")
+    os.makedirs(report_dir, exist_ok=True)
+    path = os.path.join(report_dir, "metadata.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(metadata, handle, indent=4)
+    logging.info(f"📝 Session metadata saved to {path}")
 
 
 def collect_calibration_images(args: argparse.Namespace,
@@ -70,17 +126,24 @@ def collect_calibration_images(args: argparse.Namespace,
     """
     logging.info(f"⭐ ───────────── Collecting Calibration Images ───────────── ⭐")
 
-    # Create output directory
-    os.makedirs(args.output_dir, exist_ok=True)
+    # Each run collects into its own timestamped subfolder (created on first save)
+    session_dir = _session_dir(args.output_dir, args.session_name)
+    logging.info(f"Session folder: {session_dir}")
 
     # Open camera or video file
+    # Capture-card camera (SG5/SH3): raw UYVY, decoded in util.read_frame
+    uyvy = args.index.isdigit() and util.is_capture_card(args.index)
     if args.index.isdigit():
         # If it's an integer, it's a camera index
         cap = cv2.VideoCapture(int(args.index), cv2.CAP_V4L2)
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if uyvy:
+            cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+        else:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, resolution[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, resolution[1])
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        _lock_focus(cap)
     else:
         # If it's a string, it's a video file path
         cap = cv2.VideoCapture(args.index)
@@ -88,6 +151,10 @@ def collect_calibration_images(args: argparse.Namespace,
     if not cap.isOpened():
         logging.error(f"❌ Cannot open camera {args.index}")
         return
+
+    # Record the size the camera actually delivers (it may ignore the request)
+    actual_size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or resolution[0],
+                   int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or resolution[1])
 
     # Create window
     winname = "Calibration Image Collection"
@@ -99,7 +166,7 @@ def collect_calibration_images(args: argparse.Namespace,
     frame_id = 0
     save_time = 0
     while cap.isOpened():
-        success, frame = cap.read()
+        success, frame = util.read_frame(cap, uyvy)
 
         if not success:
             break
@@ -163,20 +230,24 @@ def collect_calibration_images(args: argparse.Namespace,
         if key == ord('q'):
             break
         elif key == ord('s'):
-            # Only save if corners are detected
-            if (charuco_corners is not None) and (len(charuco_corners) >= 4):
-                output_path = os.path.join(args.output_dir, f"calib_{frame_id:04d}.png")
+            # Only save if enough corners are detected to constrain a calibration
+            if (charuco_corners is not None) and (len(charuco_corners) >= MIN_CORNERS_PER_VIEW):
+                os.makedirs(session_dir, exist_ok=True)
+                output_path = os.path.join(session_dir, f"calib_{frame_id:04d}.png")
                 cv2.imwrite(output_path, frame)
                 logging.info(f"Saved {output_path} with {len(charuco_corners)} corners")
                 frame_id += 1
                 save_time = time()
-                
+
             else:
-                logging.warning("⚠️ Not enough corners detected. Image not saved.")
+                logging.warning(f"⚠️ Not enough corners detected (need ≥ {MIN_CORNERS_PER_VIEW}). Image not saved.")
 
     # Clean up
     cap.release()
     cv2.destroyAllWindows()
+
+    if frame_id > 0:
+        _write_session_metadata(session_dir, args, actual_size, frame_id, {"mode": "manual"})
 
     logging.info(f"✅ Collected {frame_id} calibration images")
 
@@ -215,16 +286,23 @@ def collect_with_quality_assessment(
     """
     logging.info(f"⭐ ───────────── Collecting Images with Quality Assessment ───────────── ⭐")
 
-    # Create output directory
-    os.makedirs(args.output_dir, exist_ok=True)
+    # Each run collects into its own timestamped subfolder (created on first save)
+    session_dir = _session_dir(args.output_dir, args.session_name)
+    logging.info(f"Session folder: {session_dir}")
 
     # Open camera or video file
+    # Capture-card camera (SG5/SH3): raw UYVY, decoded in util.read_frame
+    uyvy = args.index.isdigit() and util.is_capture_card(args.index)
     if args.index.isdigit():
         cap = cv2.VideoCapture(int(args.index), cv2.CAP_V4L2)
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if uyvy:
+            cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+        else:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, resolution[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, resolution[1])
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        _lock_focus(cap)
     else:
         cap = cv2.VideoCapture(args.index)
 
@@ -277,7 +355,7 @@ def collect_with_quality_assessment(
     last_tick = time()
 
     while cap.isOpened():
-        success, frame = cap.read()
+        success, frame = util.read_frame(cap, uyvy)
         if not success:
             break
 
@@ -304,7 +382,7 @@ def collect_with_quality_assessment(
         # Evaluate the current view (read-only — does not commit the sample)
         sample = None
         if (charuco_corners is not None) and (len(charuco_corners) > 0):
-            sample = judge.evaluate(charuco_corners, charuco_ids, timestamp=frame_id, image=frame)
+            sample = judge.evaluate(charuco_corners, charuco_ids, timestamp=now, image=frame)
 
         # The live frame + guidance panel always stay on top. By default the full
         # report is stacked below, resized to the top view's width; 'm' toggles that
@@ -338,7 +416,8 @@ def collect_with_quality_assessment(
             show_report = not show_report
         elif save_request:
             if sample is not None and sample.is_accepted:
-                output_path = os.path.join(args.output_dir, f"calib_{frame_id:04d}.png")
+                os.makedirs(session_dir, exist_ok=True)
+                output_path = os.path.join(session_dir, f"calib_{frame_id:04d}.png")
                 cv2.imwrite(output_path, frame)
                 judge.commit(sample)  # only now is the view recorded into coverage
                 logging.info(f"✅ Saved {output_path}")
@@ -353,11 +432,27 @@ def collect_with_quality_assessment(
     cv2.destroyAllWindows()
     judge.close()  # retire the background calibration worker
 
-    heatmap_path = os.path.join(args.output_dir, "final_heatmap.png")
+    # A session that kept nothing writes nothing (no empty folders, no reports)
+    if frame_id == 0:
+        logging.info("Collection ended with no kept views — nothing written")
+        return
+
+    # Reports live in their own subfolder so the images stay a clean dataset
+    # (the calibrate mode globs `*.png` and must never swallow a heatmap).
+    report_dir = os.path.join(session_dir, "report")
+    os.makedirs(report_dir, exist_ok=True)
+
+    heatmap_path = os.path.join(report_dir, "final_heatmap.png")
     judge.generate_heatmap(heatmap_path)
 
-    summary_path = os.path.join(args.output_dir, "collection_summary.json")
+    summary_path = os.path.join(report_dir, "collection_summary.json")
     judge.export_summary(summary_path)
+
+    _write_session_metadata(session_dir, args, resolution, frame_id, {
+        "mode": "quality",
+        "target_samples": args.target_samples,
+        "min_sharpness": args.min_sharpness,
+    })
 
     progress = judge.get_progress_info()
     logging.info(f"🎯 Collection complete: {progress['accepted_samples']} diverse samples")
@@ -380,9 +475,14 @@ def filter_existing_dataset(args: argparse.Namespace, detector: CharucoDetector)
     from time import time
     import shutil
 
-    # Find all images in input directory
-    image_files = sorted(glob.glob(os.path.join(args.input_dir, "**", "*.png"), recursive=True))
-    image_files.extend(glob.glob(os.path.join(args.input_dir, "**", "*.jpg")))
+    # Find all images in input directory, skipping generated reports (heatmaps
+    # etc.) in `report/` and `--undistort` results in `undistorted/`.
+    image_files = sorted(
+        path
+        for pattern in ("*.png", "*.jpg", "*.jpeg")
+        for path in glob.glob(os.path.join(args.input_dir, "**", pattern), recursive=True)
+        if not {"report", "undistorted"} & set(os.path.normpath(path).split(os.sep))
+    )
 
     if not image_files:
         logging.error(f"❌ No images found in {args.input_dir}")
@@ -411,28 +511,33 @@ def filter_existing_dataset(args: argparse.Namespace, detector: CharucoDetector)
         # Detect corners
         charuco_corners, charuco_ids, _, _ = detector.detect_board(image)
 
-        if charuco_corners is not None and len(charuco_corners) >= 4:
+        if charuco_corners is not None and len(charuco_corners) >= MIN_CORNERS_PER_VIEW:
             sample = judge.evaluate(charuco_corners, charuco_ids, image_file, time())
             samples.append(sample)
 
     # Filter samples for diversity
     filtered_samples = judge.filter_existing_dataset(samples)
 
-    # Create output directory and copy filtered images
+    # Create output directory and copy filtered images (keeping each source
+    # file's own extension — copy2 does not transcode formats)
     os.makedirs(args.output_dir, exist_ok=True)
 
     for i, sample in enumerate(filtered_samples):
         src_path = sample.image_path
-        dst_path = os.path.join(args.output_dir, f"filtered_{i:04d}.png")
+        ext = os.path.splitext(src_path)[1] or ".png"
+        dst_path = os.path.join(args.output_dir, f"filtered_{i:04d}{ext}")
 
         # Copy image
         shutil.copy2(src_path, dst_path)
 
-    # Generate reports
-    heatmap_path = os.path.join(args.output_dir, "filtered_heatmap.png")
+    # Generate reports into their own subfolder, away from the image dataset
+    report_dir = os.path.join(args.output_dir, "report")
+    os.makedirs(report_dir, exist_ok=True)
+
+    heatmap_path = os.path.join(report_dir, "filtered_heatmap.png")
     judge.generate_heatmap(heatmap_path)
 
-    summary_path = os.path.join(args.output_dir, "filter_summary.json")
+    summary_path = os.path.join(report_dir, "filter_summary.json")
     judge.export_summary(summary_path)
 
     logging.info(f"🎯 Filtering complete: {len(image_files)} -> {len(filtered_samples)} images")
@@ -452,7 +557,7 @@ def calibrate_from_images(args: argparse.Namespace, detector: CharucoDetector) -
     logging.info(f"⭐ ───────────── Camera Calibration ───────────── ⭐")
     
     # Create calibrator
-    calibrator = CameraCalibrator(detector, fisheye=args.fisheye)
+    calibrator = CameraCalibrator(detector, fisheye=args.fisheye, wide_fov=args.wide_fov)
 
     # Add calibration images
     num_images = calibrator.add_calibration_images_from_directory(
@@ -498,8 +603,12 @@ def test_calibration(args: argparse.Namespace, calibrator: CameraCalibrator) -> 
     undistort_dir = os.path.join(os.path.dirname(args.output_file), "undistorted")
     os.makedirs(undistort_dir, exist_ok=True)
 
-    # Get all images
-    image_files = sorted(glob.glob(os.path.join(args.input_dir, "**", args.pattern), recursive=True))
+    # Get all images (skipping generated `report/` and `undistorted/` subfolders)
+    image_files = sorted(
+        path
+        for path in glob.glob(os.path.join(args.input_dir, "**", args.pattern), recursive=True)
+        if not {"report", "undistorted"} & set(os.path.normpath(path).split(os.sep))
+    )
 
     if not image_files:
         logging.warning(f"⚠️ No images found in {args.input_dir} matching pattern {args.pattern}")
@@ -524,16 +633,16 @@ def test_calibration(args: argparse.Namespace, calibrator: CameraCalibrator) -> 
     logging.info(f"✅ Undistorted images saved to {undistort_dir}")
 
 
-def main(argv: Optional[List[str]] = None) -> None:
-    """Main function."""
+def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> None:
+    """Main function (``config``: values from config.yaml)."""
     # Parse command-line arguments
     parser = argparse.ArgumentParser(description="Camera calibration using Charuco boards")
 
     # Common arguments
     parser.add_argument('--board-id', type=int, default=0, help='Charuco board ID')
     parser.add_argument('--x-squares', type=int, default=7, help='Number of squares in X direction')
-    parser.add_argument('--y-squares', type=int, default=5, help='Number of squares in Y direction')
-    parser.add_argument('--square-length', type=float, default=0.10, help='Square length in meters')
+    parser.add_argument('--y-squares', type=int, default=7, help='Number of squares in Y direction')
+    parser.add_argument('--square-length', type=float, default=0.1, help='Square length in meters')
     parser.add_argument('--marker-length', type=float, default=None, help='Marker length in meters (default: 75%% of square length)')
 
     # Subparsers for different modes
@@ -548,37 +657,35 @@ def main(argv: Optional[List[str]] = None) -> None:
     # Collect mode
     collect_parser = subparsers.add_parser('collect', help='Collect calibration images')
     collect_parser.add_argument('--index', type=str, default="0", help='Camera index or video file path')
-    collect_parser.add_argument('--output-dir', type=str, default='calibration_images', help='Output directory for calibration images')
-    collect_parser.add_argument('--resolution', type=str, default='HD', choices=['SS', 'SD', 'HD', 'FHD', 'UHD', 'OMS'], help='Camera resolution')
-    collect_parser.add_argument('--target-samples', type=int, default=100, help='Target number of diverse samples')
+    collect_parser.add_argument('--output-dir', type=str, default='outputs/calibration_images', help='Directory that receives the session_<timestamp>[_<name>] folders')
+    collect_parser.add_argument('--session-name', type=str, default=None, help='Suffix for the session folder: session_<timestamp>_<name>')
+    collect_parser.add_argument('--resolution', type=str, default='HD', choices=['SS', 'SD', 'HD', 'FHD', 'UHD', 'OMS', 'SG5', 'SH3', 'DMS', 'SN2'], help='Camera resolution')
+    collect_parser.add_argument('--target-samples', type=int, default=50, help='Target number of diverse samples')
     collect_parser.add_argument('--min-sharpness', type=float, default=400.0, help='Reject blurry/motion-blurred views below this focus score (variance of Laplacian); raise it if you move fast, set 0 to disable')
     collect_parser.add_argument('--use-quality-judge', action='store_true', help='Use data quality assessment during collection')
     collect_parser.add_argument('--auto-save', action='store_true', help='Automatically save good quality samples')
 
     # Calibrate mode
     calibrate_parser = subparsers.add_parser('calibrate', help='Calibrate camera from images')
-    calibrate_parser.add_argument('--input-dir', type=str, default='calibration_images', help='Input directory with calibration images')
+    calibrate_parser.add_argument('--input-dir', type=str, default='outputs/calibration_images', help='Input directory with calibration images')
     calibrate_parser.add_argument('--pattern', type=str, default='*.png', help='File pattern for calibration images')
-    calibrate_parser.add_argument('--output-file', type=str, default='calibration.xml', help='Output file for calibration parameters')
+    calibrate_parser.add_argument('--output-file', type=str, default='outputs/calibration.xml', help='Output file for calibration parameters')
     calibrate_parser.add_argument('--fisheye', action='store_true', help='Assume fisheye camera model')
+    calibrate_parser.add_argument('--wide-fov', action='store_true', help='Fisheye with FoV > ~160 deg (e.g. SH3): seed K from a central pinhole fit and drop corners > 85 deg off-axis (requires --fisheye)')
     calibrate_parser.add_argument('--undistort', action='store_true', help='Test calibration by undistorting images')
     calibrate_parser.add_argument('--balance', type=float, default=0.0, help='Balance value for undistortion (0.0 = crop, 1.0 = stretch)')
     calibrate_parser.add_argument('--simple', action='store_true', help='Use simple undistortion (no remapping)')
 
     # Filter mode
     filter_parser = subparsers.add_parser('filter', help='Filter existing dataset for diversity')
-    filter_parser.add_argument('--input-dir', type=str, default='calibration_images', help='Input directory with images to filter')
-    filter_parser.add_argument('--output-dir', type=str, default='filtered_images', help='Output directory for filtered images')
+    filter_parser.add_argument('--input-dir', type=str, default='outputs/calibration_images', help='Input directory with images to filter')
+    filter_parser.add_argument('--output-dir', type=str, default='outputs/filtered_images', help='Output directory for filtered images')
     filter_parser.add_argument('--target-samples', type=int, default=50, help='Target number of diverse samples')
 
+    cli_config.configure(parser, config, "calibrate")
     args = parser.parse_args(argv)
-
-    # Force all collected/calibrated artifacts under outputs/; an absolute path
-    # passed manually on the CLI is respected as an override.
-    if getattr(args, 'output_dir', None) is not None:
-        args.output_dir = _under_outputs(args.output_dir)
-    if args.mode == 'calibrate' and getattr(args, 'output_file', None) is not None:
-        args.output_file = _under_outputs(args.output_file)
+    if args.mode == 'calibrate' and args.wide_fov and not args.fisheye:
+        parser.error('--wide-fov requires --fisheye')
 
     # Create configurations
     board_config = CharucoBoardConfig(

@@ -236,8 +236,30 @@ class MainWindow(QMainWindow):
         self._judgment_panel.reset()
 
         def factory(size: tuple[int, int]) -> QualityCollector:
+            metadata = {
+                "camera": {
+                    "device": camera.device,
+                    "resolution": list(size),   # the camera's ACTUAL size
+                    "fps": camera.fps,
+                    "fourcc": camera.fourcc,
+                },
+                "board": {
+                    "board_id": board.board_id,
+                    "x_squares": board.x_squares,
+                    "y_squares": board.y_squares,
+                    "square_length": board.square_length,
+                    "marker_length": board.marker_length,
+                    "dictionary": board.dictionary,
+                },
+                "collection": {
+                    "mode": "quality",
+                    "target_samples": collection.target_samples,
+                    "min_sharpness": collection.min_sharpness,
+                },
+            }
             return QualityCollector(
-                detector, size, session_dir, collection.min_sharpness, collection.target_samples
+                detector, size, session_dir, collection.min_sharpness, collection.target_samples,
+                metadata=metadata,
             )
 
         worker = CameraWorker(

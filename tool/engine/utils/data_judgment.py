@@ -19,6 +19,10 @@ from typing import Tuple, List, Dict, Optional, Any
 import cv2
 import numpy as np
 import matplotlib
+# Figures are rendered from background threads (report/calibration workers) and
+# from the GUI's camera thread; only a headless backend is safe there, and it
+# must be selected before pyplot is imported (afterwards it may already be QtAgg).
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
 
@@ -870,7 +874,6 @@ class DataQualityJudge:
         Returns:
             The report image as an RGB numpy array.
         """
-        matplotlib.use("Agg", force=False)
         w, h = self.image_size
         cov = self.coverage()
 

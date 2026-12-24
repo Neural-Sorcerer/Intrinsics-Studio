@@ -1,6 +1,6 @@
 """
-Charuco Studio - GUI Entry Point
-================================
+Intrinsics Studio - GUI Entry Point
+===================================
 
 Launches the PySide6 desktop tool for camera calibration, data collection and
 live Charuco visualization. The command-line tools remain available via

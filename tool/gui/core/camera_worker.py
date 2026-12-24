@@ -23,6 +23,7 @@ import numpy as np
 from PySide6.QtCore import QThread, Signal
 
 # === Local ===
+from utils import util
 from core.frame_processor import FrameProcessor
 from core.data_collector import DataCollector
 from core.quality_collector import QualityCollector
@@ -73,6 +74,8 @@ class CameraWorker(QThread):
         self._resolution = resolution
         self._fps = fps
         self._fourcc = fourcc
+        # Capture-card camera (OMS/SG5/SH3 on xdma_video): raw UYVY, decoded in util.read_frame
+        self._uyvy = util.is_capture_card(device_index)
         self._processor = processor
         self._collector = collector
         self._quality_factory = quality_factory
@@ -144,7 +147,7 @@ class CameraWorker(QThread):
                     self.msleep(20)
                     continue
 
-                ok, frame = cap.read()
+                ok, frame = util.read_frame(cap, self._uyvy)
                 if not ok or frame is None:
                     self.error.emit("Camera returned no frame - stopping.")
                     break
@@ -211,11 +214,23 @@ class CameraWorker(QThread):
             self.error.emit(f"Cannot open camera /dev/video{self._device_index}")
             return None
 
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self._fourcc))
+        if self._uyvy:
+            cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+        else:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self._fourcc))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._resolution[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._resolution[1])
         cap.set(cv2.CAP_PROP_FPS, self._fps)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+        # Autofocus physically changes the lens' focal length between frames, so a
+        # set collected with it enabled mixes several different cameras into one
+        # calibration. Lock it (best effort — some lenses expose no focus control).
+        if cap.set(cv2.CAP_PROP_AUTOFOCUS, 0):
+            log.info("Camera %d: autofocus disabled for the session", self._device_index)
+        else:
+            log.warning("Camera %d: could not disable autofocus — if the lens has AF, "
+                        "fix the focus manually", self._device_index)
 
         # A webcam silently ignores requests it cannot honour; report and use
         # the size it actually delivers so overlays stay geometrically correct.

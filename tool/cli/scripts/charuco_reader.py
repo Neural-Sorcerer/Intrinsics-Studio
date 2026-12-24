@@ -16,6 +16,7 @@ import cv2
 
 # === Local Modules ===
 from utils import util
+from scripts import cli_config
 from src.charuco_detector import CharucoDetector
 from configs.config import Resolution, CharucoBoardConfig, DetectorConfig, CharucoDetectorConfig
 
@@ -129,10 +130,15 @@ def run_pipeline(args: argparse.Namespace,
         return
 
     # Camera index or video file.
+    # Capture-card camera (SG5/SH3): raw UYVY, decoded in util.read_frame
+    uyvy = args.index.isdigit() and util.is_capture_card(args.index)
     if args.index.isdigit():
         # If it's an integer, it's a camera index
         cap = cv2.VideoCapture(int(args.index), cv2.CAP_V4L2)   # Ensure V4L2 backend
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        if uyvy:
+            cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+        else:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, resolution[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, resolution[1])
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -149,7 +155,7 @@ def run_pipeline(args: argparse.Namespace,
 
     # Process video/camera feed
     while cap.isOpened():
-        success, original = cap.read()
+        success, original = util.read_frame(cap, uyvy)
 
         if not success:
             break
@@ -177,14 +183,14 @@ def run_pipeline(args: argparse.Namespace,
     cv2.destroyAllWindows()
 
 
-def main(argv: Optional[List[str]] = None) -> None:
-    """Main function to run the Charuco detection pipeline."""
+def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> None:
+    """Main function to run the Charuco detection pipeline (``config``: values from config.yaml)."""
     # Parse command-line arguments
     parser = argparse.ArgumentParser(description="Charuco board detection for camera calibration")
     parser.add_argument('--index', default="6", type=str,
                         help='Camera index, video file path, image path, or a directory of images')
     parser.add_argument('--camera-params', default=None, type=str, help='Path to camera calibration file')
-    parser.add_argument('--resolution', type=str, default='HD', choices=['SS', 'SD', 'HD', 'FHD', 'UHD', 'OMS'], help='Camera resolution')
+    parser.add_argument('--resolution', type=str, default='HD', choices=['SS', 'SD', 'HD', 'FHD', 'UHD', 'OMS', 'SG5', 'SH3', 'DMS', 'SN2'], help='Camera resolution')
 
     # Visualization arguments
     parser.add_argument('--draw-charuco-markers-cv2',
@@ -203,14 +209,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     # Charuco board arguments
     parser.add_argument('--board-id', type=int, default=0, help='Charuco board ID')
     parser.add_argument('--x-squares', type=int, default=7, help='Number of squares in X direction')
-    parser.add_argument('--y-squares', type=int, default=5, help='Number of squares in Y direction')
-    parser.add_argument('--square-length', type=float, default=0.053, help='Square length in meters')
+    parser.add_argument('--y-squares', type=int, default=7, help='Number of squares in Y direction')
+    parser.add_argument('--square-length', type=float, default=0.1, help='Square length in meters')
     parser.add_argument('--marker-length', type=float, default=None, help='Marker length in meters (default: 75%% of square length)')
 
     # Output arguments
     parser.add_argument('--output-dir', default="outputs/charuco_detection", type=str, help='Output path')
     parser.add_argument('--save', action="store_true", default=False, help='Save flag')
     parser.add_argument('--save-all', action="store_true", default=False, help='Save all frames flag')
+    cli_config.configure(parser, config, "detect")
     args = parser.parse_args(argv)
 
     # Create configurations
@@ -228,7 +235,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     detector = CharucoDetector(args, board_config, detector_config, charuco_detector_config)
 
     # Run the pipeline
-    run_pipeline(args, detector)
+    run_pipeline(args, detector, resolution=getattr(Resolution, args.resolution))
 
 
 if __name__ == '__main__':

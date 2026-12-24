@@ -3,6 +3,8 @@ import cv2
 import json
 import argparse
 
+from scripts import cli_config
+
 
 def _put_edged_text(image, text, org, font_scale, color, thickness, edge_color=(0, 0, 0)):
     """Draw text with a black outline so ids/labels stay readable over any background."""
@@ -93,7 +95,7 @@ def visualize_corners(json_path, image_dir):
 
     cv2.destroyAllWindows()
 
-def main(argv=None):
+def main(argv=None, config=None):
     parser = argparse.ArgumentParser(description="Visualize calibration corners from JSON")
     parser.add_argument("--json", type=str,
                         default="outputs/calibration_images_0/calibration_corners.json",
@@ -101,6 +103,7 @@ def main(argv=None):
     parser.add_argument("--images", type=str,
                         default="outputs/calibration_images_0",
                         help="Directory containing calibration images")
+    cli_config.configure(parser, config, "visualize")
     args = parser.parse_args(argv)
 
     visualize_corners(args.json, args.images)
