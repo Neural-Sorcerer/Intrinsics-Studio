@@ -74,7 +74,7 @@ python tool.py
 Launches Intrinsics Studio. Pick a camera, set the board geometry, press **Start**,
 and (in quality-guided mode) collect diverse sharp frames until the readiness
 panel reports the set is ready. Load/save settings via the **File** menu; the
-GUI starts from `tool/configs/default_config.yaml`.
+GUI starts from `tool/engine/configs/default_config.yaml`.
 
 ## CLI usage
 
@@ -118,9 +118,10 @@ python run.py detect --index 0 --camera-params tool/engine/assets/intrinsics.xml
 - `--output-dir`: output directory for saved frames
 - `--save` / `--save-all`: save on `s` keypress / save every frame
 - `--camera-params`: path to a camera-intrinsics `.xml`
-- `--draw-marker-corners` / `--draw-charuco-corners` / `--show-ids`
-- `--project-points`: project the board’s 3D grid back onto the image
-- `--evaluate-3d`: evaluate 3D consistency
+- `--draw-charuco-markers-cv2` / `--draw-charuco-corners-cv2`: OpenCV-style marker / corner overlays with ids
+- `--draw-charuco-corners`, `--draw-board-pose-cv2`, `--project-points` (project the board’s 3D grid back
+  onto the image): on by default, switch off with `--no-<flag>`
+- `--use-estimate-pose-charuco-board`: estimate the pose with `estimatePoseCharucoBoard`
 
 ### Calibration — `python run.py calibrate <mode> …`
 
@@ -158,8 +159,8 @@ python run.py calibrate calibrate --input-dir outputs/calibration_images/session
 ```
 
 - **generate**: `--output-file`, `--pixels-per-square`, `--margin-percent`
-- **collect**: `--index`, `--output-dir`, `--session-name`, `--resolution` (SS, SD, HD, FHD, UHD, OMS, SG5, SH3),
-  `--use-quality-judge`, `--target-samples`, `--auto-save`
+- **collect**: `--index`, `--output-dir`, `--session-name`, `--resolution` (SS, SD, HD, FHD, UHD, OMS, SG5, SH3, DMS, SN2),
+  `--min-sharpness`, `--use-quality-judge`, `--target-samples`, `--auto-save`
 - **calibrate**: `--input-dir`, `--pattern`, `--output-file`, `--fisheye`, `--wide-fov`,
   `--undistort`, `--balance`, `--simple`
 - **filter**: `--input-dir`, `--output-dir`, `--target-samples`
