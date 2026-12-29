@@ -14,5 +14,5 @@ calibrate:
   collect:
     min_sharpness: 200.0
   calibrate:
-    fisheye: false
+    fisheye: true
     wide_fov: false
