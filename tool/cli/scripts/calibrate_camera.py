@@ -12,6 +12,7 @@ import argparse
 from typing import *
 from time import time
 from datetime import datetime
+from collections import deque
 
 # === Third-Party Libraries ===
 import cv2
@@ -34,6 +35,8 @@ logging.basicConfig(
 )
 logging = logging.getLogger(__name__)
 np.set_printoptions(suppress=True, precision=14)
+
+FPS_WINDOW = 30     # frames averaged by the FPS readout
 
 
 def _session_dir(output_dir: str, name: Optional[str] = None) -> str:
@@ -165,17 +168,11 @@ def collect_calibration_images(args: argparse.Namespace,
 
     frame_id = 0
     save_time = 0
-    while cap.isOpened():
-        success, frame = util.read_frame(cap, uyvy)
-
-        if not success:
-            break
-
+    for frame, detection, _ in util.stream_frames(cap, uyvy, detector.detect_board):
         # Make a copy for visualization
         display_frame = frame.copy()
 
-        # Detect Charuco board
-        charuco_corners, charuco_ids, marker_corners, marker_ids = detector.detect_board(display_frame)
+        charuco_corners, charuco_ids, marker_corners, marker_ids = detection
 
         # Visualization
         if marker_corners:
@@ -234,7 +231,7 @@ def collect_calibration_images(args: argparse.Namespace,
             if (charuco_corners is not None) and (len(charuco_corners) >= MIN_CORNERS_PER_VIEW):
                 os.makedirs(session_dir, exist_ok=True)
                 output_path = os.path.join(session_dir, f"calib_{frame_id:04d}.png")
-                cv2.imwrite(output_path, frame)
+                util.write_image(output_path, frame)
                 logging.info(f"Saved {output_path} with {len(charuco_corners)} corners")
                 frame_id += 1
                 save_time = time()
@@ -351,61 +348,54 @@ def collect_with_quality_assessment(
     frame_id = 0
     show_heatmap = False
     show_report = True
-    fps_ema = None
-    last_tick = time()
+    ticks = deque(maxlen=FPS_WINDOW)
 
-    while cap.isOpened():
-        success, frame = util.read_frame(cap, uyvy)
-        if not success:
-            break
-
-        # Smoothed loop FPS (capture + detection + rendering) — the whole point is
-        # to surface stalls, so this is wall-clock time between frames, not just
-        # the camera's nominal rate.
+    for frame, detection, behind in util.stream_frames(cap, uyvy, detector.detect_board):
+        # Measured loop FPS over the last frames (wall clock), not the camera's nominal rate
         now = time()
-        dt = now - last_tick
-        last_tick = now
-        inst_fps = (1.0 / dt) if dt > 0 else 0.0
-        fps_ema = inst_fps if fps_ema is None else (0.9 * fps_ema + 0.1 * inst_fps)
+        ticks.append(now)
+        fps = (len(ticks) - 1) / (now - ticks[0]) if len(ticks) > 1 else 0.0
 
-        display_frame = frame.copy()
-
-        # Detect Charuco board
-        charuco_corners, charuco_ids, marker_corners, marker_ids = detector.detect_board(display_frame)
-
-        # Pretty overlay: amber markers + green black-edged corner dots (+ ids)
-        if marker_corners:
-            detector.draw_detected_markers_pretty(display_frame, marker_corners, marker_ids)
-        if (charuco_corners is not None) and (len(charuco_corners) > 0):
-            detector.draw_detected_corners(display_frame, charuco_corners, charuco_ids)
+        charuco_corners, charuco_ids, marker_corners, marker_ids = detection
 
         # Evaluate the current view (read-only — does not commit the sample)
         sample = None
         if (charuco_corners is not None) and (len(charuco_corners) > 0):
             sample = judge.evaluate(charuco_corners, charuco_ids, timestamp=now, image=frame)
 
-        # The live frame + guidance panel always stay on top. By default the full
-        # report is stacked below, resized to the top view's width; 'm' toggles that
-        # strip off for an unobstructed, larger camera-only view.
-        cam = judge.render_frame(display_frame, sample, show_heatmap=show_heatmap, fps=fps_ema)
-        panel_nat = judge.render_panel(sample)
-        ph = cam.shape[0]
-        pw = max(1, int(panel_nat.shape[1] * ph / panel_nat.shape[0]))
-        panel = cv2.resize(panel_nat, (pw, ph), interpolation=cv2.INTER_AREA)
-        top = np.hstack([cam, panel])
+        # Every frame is judged, but after a stall only the newest one is drawn, to catch up
+        key = 0xFF
+        if not behind:
+            display_frame = frame.copy()
 
-        if show_report:
-            report = judge.render_report_view()
-            rw = top.shape[1]
-            rh = max(1, int(report.shape[0] * rw / report.shape[1]))
-            report = cv2.resize(report, (rw, rh), interpolation=cv2.INTER_AREA)
-            view = np.vstack([top, report])
-        else:
-            view = top
-        cv2.imshow(win, view)
+            # Pretty overlay: amber markers + green black-edged corner dots (+ ids)
+            if marker_corners:
+                detector.draw_detected_markers_pretty(display_frame, marker_corners, marker_ids)
+            if (charuco_corners is not None) and (len(charuco_corners) > 0):
+                detector.draw_detected_corners(display_frame, charuco_corners, charuco_ids)
+
+            # The live frame + guidance panel always stay on top. By default the full
+            # report is stacked below, resized to the top view's width; 'm' toggles that
+            # strip off for an unobstructed, larger camera-only view.
+            cam = judge.render_frame(display_frame, sample, show_heatmap=show_heatmap, fps=fps)
+            panel_nat = judge.render_panel(sample)
+            ph = cam.shape[0]
+            pw = max(1, int(panel_nat.shape[1] * ph / panel_nat.shape[0]))
+            panel = cv2.resize(panel_nat, (pw, ph), interpolation=cv2.INTER_AREA)
+            top = np.hstack([cam, panel])
+
+            if show_report:
+                report = judge.render_report_view()
+                rw = top.shape[1]
+                rh = max(1, int(report.shape[0] * rw / report.shape[1]))
+                report = cv2.resize(report, (rw, rh), interpolation=cv2.INTER_AREA)
+                view = np.vstack([top, report])
+            else:
+                view = top
+            cv2.imshow(win, view)
+            key = cv2.waitKey(1) & 0xFF
 
         # Handle keys
-        key = cv2.waitKey(1) & 0xFF
         save_request = (key == ord('s')) or (args.auto_save and sample is not None and sample.is_accepted)
 
         if key == ord('q'):
@@ -418,7 +408,7 @@ def collect_with_quality_assessment(
             if sample is not None and sample.is_accepted:
                 os.makedirs(session_dir, exist_ok=True)
                 output_path = os.path.join(session_dir, f"calib_{frame_id:04d}.png")
-                cv2.imwrite(output_path, frame)
+                util.write_image(output_path, frame)
                 judge.commit(sample)  # only now is the view recorded into coverage
                 logging.info(f"✅ Saved {output_path}")
                 frame_id += 1
@@ -474,6 +464,11 @@ def filter_existing_dataset(args: argparse.Namespace, detector: CharucoDetector)
 
     from time import time
     import shutil
+
+    if os.path.isdir(args.output_dir) and os.listdir(args.output_dir):
+        logging.error(f"❌ {args.output_dir} already has data, nothing was written. "
+                      f"Move or delete it, or pass another --output-dir")
+        return
 
     # Find all images in input directory, skipping generated reports (heatmaps
     # etc.) in `report/` and `--undistort` results in `undistorted/`.
@@ -562,7 +557,8 @@ def calibrate_from_images(args: argparse.Namespace, detector: CharucoDetector) -
     logging.info(f"⭐ ───────────── Camera Calibration ───────────── ⭐")
     
     # Create calibrator
-    calibrator = CameraCalibrator(detector, fisheye=args.fisheye, wide_fov=args.wide_fov)
+    calibrator = CameraCalibrator(detector, fisheye=args.fisheye, wide_fov=args.wide_fov,
+                                  min_sharpness=args.min_sharpness)
 
     # Add calibration images
     num_images = calibrator.add_calibration_images_from_directory(
@@ -686,6 +682,7 @@ def main(argv: Optional[List[str]] = None, config: Optional[dict] = None) -> Non
     calibrate_parser.add_argument('--output-file', type=str, default=None, help='Output file for calibration parameters (default: <session>/calib/calibration.xml)')
     calibrate_parser.add_argument('--fisheye', action='store_true', help='Assume fisheye camera model')
     calibrate_parser.add_argument('--wide-fov', action='store_true', help='Fisheye with FoV > ~160 deg (e.g. SH3): seed K from a central pinhole fit and drop corners > 85 deg off-axis (requires --fisheye)')
+    calibrate_parser.add_argument('--min-sharpness', type=float, default=0.0, help='Skip images below this focus score (same score as in collect); 0 = use all images')
     calibrate_parser.add_argument('--undistort', action='store_true', help='Test calibration by undistorting images')
     calibrate_parser.add_argument('--balance', type=float, default=0.0, help='Balance value for undistortion (0.0 = crop, 1.0 = stretch)')
     calibrate_parser.add_argument('--simple', action='store_true', help='Use simple undistortion (no remapping)')

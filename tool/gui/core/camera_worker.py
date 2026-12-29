@@ -15,6 +15,7 @@ from __future__ import annotations
 # === Standard Libraries ===
 import logging
 from typing import Callable
+from collections import deque
 from time import perf_counter
 
 # === Third-Party Libraries ===
@@ -32,14 +33,14 @@ __all__ = ["CameraWorker"]
 
 log = logging.getLogger(__name__)
 
-_FPS_SMOOTHING = 0.9  # exponential moving average weight for the FPS readout
+_FPS_WINDOW = 30  # frames averaged by the FPS readout
 
 
 class CameraWorker(QThread):
     """Threaded camera grabber that detects, annotates, saves and emits frames."""
 
     frame_ready = Signal(object)     # annotated RGB frame (np.ndarray, HxWx3)
-    stats_ready = Signal(float)      # smoothed FPS
+    stats_ready = Signal(float)      # measured FPS
     opened = Signal(int, int, float)  # actual width, height, fps
     saved = Signal(int, str)         # running count, saved path
     error = Signal(str)              # human-readable failure message
@@ -91,6 +92,7 @@ class CameraWorker(QThread):
         self._show_heatmap = False
 
         self._measured_fps = 0.0
+        self._ticks: deque[float] = deque(maxlen=_FPS_WINDOW)
 
     # --- Control API (GUI thread) ---
 
@@ -139,29 +141,26 @@ class CameraWorker(QThread):
                 self._quality = self._quality_factory(self._actual_size)
 
             self._running = True
-            last_time = perf_counter()
             last_capture = 0.0
 
-            while self._running:
-                if self._paused:
+            detect = (self._quality or self._processor).detect
+            for frame, detection, _ in util.stream_frames(cap, self._uyvy, detect):
+                while self._paused and self._running:
                     self.msleep(20)
-                    continue
-
-                ok, frame = util.read_frame(cap, self._uyvy)
-                if not ok or frame is None:
-                    self.error.emit("Camera returned no frame - stopping.")
+                if not self._running:
                     break
 
                 now = perf_counter()
-                self._update_fps(now - last_time)
-                last_time = now
+                self._update_fps(now)
 
                 if self._quality is not None:
-                    self._process_quality(frame)
+                    self._process_quality(frame, detection)
                 else:
-                    last_capture = self._process_plain(frame, now, last_capture)
+                    last_capture = self._process_plain(frame, detection, now, last_capture)
 
                 self.stats_ready.emit(self._measured_fps)
+            else:
+                self.error.emit("Camera returned no frame - stopping.")
         finally:
             if cap is not None:
                 cap.release()
@@ -170,9 +169,9 @@ class CameraWorker(QThread):
                 self._quality.finalize()
             self.finished_cleanly.emit()
 
-    def _process_plain(self, frame: np.ndarray, now: float, last_capture: float) -> float:
-        """Plain live-view path: detect + HUD overlays, timed/manual save. Returns last_capture."""
-        annotated = self._processor.process(frame.copy())
+    def _process_plain(self, frame: np.ndarray, detection: tuple, now: float, last_capture: float) -> float:
+        """Plain live-view path: board + HUD overlays, timed/manual save. Returns last_capture."""
+        annotated = self._processor.process(frame.copy(), detection)
 
         if self._should_capture(now, last_capture):
             self._save(frame, annotated)
@@ -182,10 +181,10 @@ class CameraWorker(QThread):
         self.frame_ready.emit(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB))
         return last_capture
 
-    def _process_quality(self, frame: np.ndarray) -> None:
+    def _process_quality(self, frame: np.ndarray, detection: tuple) -> None:
         """Quality-guided path: judge overlay, gated save, readiness signal."""
         # No FPS burned onto the frame - the FPS lives in the top bar instead.
-        annotated, sample = self._quality.process(frame, self._show_heatmap, None)
+        annotated, sample = self._quality.process(frame, detection, self._show_heatmap, None)
 
         # Manual save keeps only an acceptable view; auto-save keeps every accepted
         # (diverse + sharp) view - committing it makes near-duplicates get rejected next.
@@ -273,12 +272,8 @@ class CameraWorker(QThread):
         if path is not None:
             self.saved.emit(self._collector.count, str(path))
 
-    def _update_fps(self, dt: float) -> None:
-        """Fold the latest inter-frame delta into the smoothed FPS estimate."""
-        if dt <= 0:
-            return
-        instant = 1.0 / dt
-        if self._measured_fps == 0.0:
-            self._measured_fps = instant
-        else:
-            self._measured_fps = _FPS_SMOOTHING * self._measured_fps + (1 - _FPS_SMOOTHING) * instant
+    def _update_fps(self, now: float) -> None:
+        """Measure the FPS over the last frames."""
+        self._ticks.append(now)
+        if len(self._ticks) > 1:
+            self._measured_fps = (len(self._ticks) - 1) / (now - self._ticks[0])

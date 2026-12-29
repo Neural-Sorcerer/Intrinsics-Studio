@@ -91,18 +91,23 @@ class FrameProcessor:
 
     # --- Per-frame processing (called from the worker thread) ---
 
-    def process(self, frame: np.ndarray) -> np.ndarray:
+    def detect(self, frame: np.ndarray) -> tuple:
+        """Detect the board in a frame (thread-safe)."""
+        return self._detector.detect_board(frame)
+
+    def process(self, frame: np.ndarray, detection: tuple) -> np.ndarray:
         """
-        Detect the board and draw all enabled overlays on a BGR frame.
+        Draw all enabled overlays on a BGR frame.
 
         Args:
             frame: A BGR frame owned by the caller (mutated in place)
+            detection: Result of :meth:`detect` for this frame
 
         Returns:
             The same frame with detection + HUD overlays drawn
         """
         with self._lock:
-            frame = self._detector.run_charuco_pipeline(frame)
+            frame = self._detector.run_charuco_pipeline(frame, detection)
             self._draw_hud(frame, self._viz)
         return frame
 

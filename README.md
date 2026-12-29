@@ -61,12 +61,12 @@ To check on saved images, add `--index <session folder>`. Press `f` to pause, th
 
 ## Other commands
 
-| Command                            | What it does                                                            |
-| ---------------------------------- | ----------------------------------------------------------------------- |
-| `python run.py calibrate generate` | Create a board image                                                    |
-| `python run.py calibrate filter`   | Copy a small, diverse subset of a session to `outputs/filtered_images/` |
-| `python run.py visualize`          | Step through the corners used for calibration                           |
-| `python tool.py`                   | Open the GUI                                                            |
+| Command                            | What it does                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------- |
+| `python run.py calibrate generate` | Create a board image                                                                    |
+| `python run.py calibrate filter`   | Copy a small, diverse subset of a session to a new folder in `outputs/filtered_images/` |
+| `python run.py visualize`          | Step through the corners used for calibration                                           |
+| `python tool.py`                   | Open the GUI                                                                            |
 
 Window keys: `q` quit · `s` save (`detect` needs `--save`) · `f` pause (`detect`) · `h` heatmap, `m` report (`collect`)
 

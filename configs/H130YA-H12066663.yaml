@@ -1,7 +1,7 @@
 # python run.py --config H130YA-H12066663 <tool>
 # Everything not listed here comes from config.yaml.
 camera:
-  index: "13"
+  index: "8"
   resolution: SG5
   session_name: H130YA-H12066663
 
@@ -12,7 +12,7 @@ board:
 
 calibrate:
   collect:
-    min_sharpness: 400.0
+    min_sharpness: 1500.0
   calibrate:
     fisheye: true
     wide_fov: false

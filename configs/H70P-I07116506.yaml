@@ -1,0 +1,18 @@
+# python run.py --config H70P-I07116506 <tool>
+# Everything not listed here comes from config.yaml.
+camera:
+  index: "8"
+  resolution: SN2
+  session_name: H70P-I07116506
+
+board:
+  x_squares: 7
+  y_squares: 7
+  square_length: 100   # mm
+
+calibrate:
+  collect:
+    min_sharpness: 200.0
+  calibrate:
+    fisheye: false
+    wide_fov: false

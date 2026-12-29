@@ -201,7 +201,11 @@ class MainWindow(QMainWindow):
         self._set_quality_ui_visible(self._quality_mode)
 
         if self._quality_mode:
-            self._worker = self._build_quality_worker(camera, board, calibration, visualization, collection)
+            try:
+                self._worker = self._build_quality_worker(camera, board, calibration, visualization, collection)
+            except FileExistsError as error:
+                self._warn_folder_exists(error)
+                return
         else:
             self._worker = self._build_plain_worker(camera, board, calibration, visualization, collection)
 
@@ -367,13 +371,33 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_save_frame(self) -> None:
         """Request a single frame capture / keep from the worker (both modes)."""
-        if self._worker is not None:
+        if self._worker is not None and self._ensure_session():
             self._worker.capture_once()
 
     @Slot(str)
     def _on_capture_skipped(self, reason: str) -> None:
         """Report why a manual keep was rejected (quality mode)."""
         self.statusBar().showMessage(f"Not saved: {reason}", 4000)
+
+    def _ensure_session(self) -> bool:
+        """Start the plain-mode session if there is none yet; False if its folder already has data."""
+        if self._collector is None or self._collector.session_dir is not None:
+            return True
+        try:
+            self._collection_panel.set_session_dir(str(self._collector.start_session()))
+        except FileExistsError as error:
+            self._warn_folder_exists(error)
+            return False
+        return True
+
+    def _warn_folder_exists(self, error: FileExistsError) -> None:
+        """Explain why the collection did not start: its folder already has data."""
+        log.warning("%s", error)
+        QMessageBox.warning(
+            self, "Collection not started",
+            f"{error}\n\nNothing was changed. Set another session name, turn on the timestamp folder, "
+            "or move the existing folder away.",
+        )
 
     @Slot(bool)
     def _on_collection_toggled(self, collecting: bool) -> None:
@@ -383,7 +407,12 @@ class MainWindow(QMainWindow):
 
         collection = self._collection_panel.get_settings()
         if collecting:
-            session_dir = self._collector.start_session()
+            try:
+                session_dir = self._collector.start_session()
+            except FileExistsError as error:
+                self._control_bar.reset_collection()
+                self._warn_folder_exists(error)
+                return
             self._collection_panel.set_session_dir(str(session_dir))
             self._worker.set_auto_capture(collection.auto_capture, collection.capture_interval)
             self.statusBar().showMessage(f"Collecting into {session_dir}", 4000)
@@ -409,7 +438,7 @@ class MainWindow(QMainWindow):
     @Slot(bool, float)
     def _on_auto_capture_changed(self, enabled: bool, interval: float) -> None:
         """Forward timed auto-capture changes to the running worker (plain mode)."""
-        if self._worker is not None and not self._quality_mode:
+        if self._worker is not None and not self._quality_mode and (not enabled or self._ensure_session()):
             self._worker.set_auto_capture(enabled, interval)
 
     @Slot(bool)

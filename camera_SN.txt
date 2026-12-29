@@ -10,12 +10,12 @@ Center = C
 Bottom = BM
 
 SG5-130:
-1:H130YA-H12066663 (BLT bar) calibrated
-2:H130YA-I02041704 (BCT bar) 
-3:H130YA-I02041694 (BRT bar) 
-4:H130YA-I02041707 (RT bar) 
-5:H130YA-I02041676 (LT bar) 
-6:H130YA-H12066653 (FT bar)
+1:H130YA-H12066663 (BLT bar)    calibrated
+2:H130YA-I02041704 (BCT bar)    calibrated
+3:H130YA-I02041694 (BRT bar)    calibrated
+4:H130YA-I02041707 (RT bar)     calibrated
+5:H130YA-I02041676 (LT bar)     calibrated
+6:H130YA-H12066653 (FT bar)     calibrated
 
 SH3-190:
 1:H190XA-I07130812 (LC bar) calibrated
@@ -23,11 +23,14 @@ SH3-190:
 
 OMS-140-AB-Slave:
 1:H140M-I08291220 (-) calibrated
+2:H140M- (-) 
+3:H140M- (-) 
+4:H140M- (-) 
 
 SN2-70:
 1:H70P-I07116504 (RC) calibrated
-2:H70P-I07116506 (LC)
-3:H70P-I07116505 (FT)
+2:H70P-I07116506 (LC) calibrated
+3:H70P-I07116505 (FT) -
 
 DMS-55:
 1:DMS-I07116531 (FCL) 

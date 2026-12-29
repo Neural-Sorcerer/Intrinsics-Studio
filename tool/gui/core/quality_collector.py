@@ -22,11 +22,11 @@ from datetime import datetime
 from dataclasses import dataclass, field
 
 # === Third-Party Libraries ===
-import cv2
 import numpy as np
 
 # === Local ===
 from src.charuco_detector import CharucoDetector
+from utils import util
 from utils.data_judgment import DataQualityJudge, CalibrationSample
 
 __all__ = ["JudgmentSnapshot", "QualityCollector"]
@@ -94,20 +94,26 @@ class QualityCollector:
         """The folder this session writes into."""
         return self._session_dir
 
+    def detect(self, frame: np.ndarray) -> tuple:
+        """Detect the board in a frame (thread-safe)."""
+        return self._detector.detect_board(frame)
+
     def process(
         self,
         frame: np.ndarray,
+        detection: tuple,
         show_heatmap: bool,
         fps: float | None,
     ) -> tuple[np.ndarray, CalibrationSample | None]:
         """
-        Detect, annotate and evaluate one frame (read-only - does not commit).
+        Annotate and evaluate one frame (read-only - does not commit).
 
         Mirrors the CLI loop body: pretty marker/corner overlay, then the judge's
         guidance overlay (status border, target marker, optional heatmap tint, FPS).
 
         Args:
             frame: Raw BGR frame from the camera
+            detection: Result of :meth:`detect` for this frame
             show_heatmap: Whether to blend the coverage heatmap onto the frame
             fps: Current loop FPS to show in the corner (or ``None``)
 
@@ -116,7 +122,7 @@ class QualityCollector:
         """
         display = frame.copy()
 
-        charuco_corners, charuco_ids, marker_corners, marker_ids = self._detector.detect_board(display)
+        charuco_corners, charuco_ids, marker_corners, marker_ids = detection
 
         if marker_corners:
             self._detector.draw_detected_markers_pretty(display, marker_corners, marker_ids)
@@ -145,7 +151,7 @@ class QualityCollector:
             return None
         self._session_dir.mkdir(parents=True, exist_ok=True)   # created lazily on first keep
         path = self._session_dir / f"{self._frame_id:04d}.png"
-        cv2.imwrite(str(path), frame)
+        util.write_image(str(path), frame)
         self._judge.commit(sample)      # only now is the view recorded into coverage
         self._frame_id += 1
         log.info("Saved %s (accepted %d)", path.name, self.count)

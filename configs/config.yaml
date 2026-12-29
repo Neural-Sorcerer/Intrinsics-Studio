@@ -64,6 +64,7 @@ calibrate:
     pattern: "*.png"
     fisheye: false                        # true for a fisheye lens
     wide_fov: false                       # true for a fisheye above ~160 deg (needs fisheye: true)
+    min_sharpness: 0                      # skip saved images blurrier than this; 0 = use all (separate from collect.min_sharpness)
     undistort: false                      # also write undistorted images to <session>/calib/undistorted/
     balance: 0.0                          # undistort: 0.0 = crop, 1.0 = keep the whole image
     simple: false                         # undistort: use cv2.undistort (pinhole only)

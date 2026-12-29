@@ -8,11 +8,21 @@ import os
 import time
 import logging
 from typing import *
+from queue import Empty, Queue
+from threading import Event
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 
 # === Third-Party Libraries ===
 import cv2
 import numpy as np
+
+STREAM_WORKERS = 3  # frames processed in parallel by stream_frames
+STREAM_QUEUE = 8    # frames it buffers while the caller is busy; also the longest preview lag
+
+# Writes images in the background: one 5 MP PNG takes ~100 ms, i.e. 3 frames at 30 FPS.
+# Python waits for the pending writes before it exits.
+_image_writer = ThreadPoolExecutor(max_workers=4)
 
 
 def load_camera_params(file_path: str) -> Tuple[np.ndarray, np.ndarray]:
@@ -101,6 +111,71 @@ def read_frame(cap: cv2.VideoCapture, uyvy: bool = False) -> Tuple[bool, Optiona
     return success, frame
 
 
+def stream_frames(
+    cap: cv2.VideoCapture,
+    uyvy: bool,
+    process: Callable[[np.ndarray], Any],
+) -> Iterator[Tuple[np.ndarray, Any, bool]]:
+    """Yield ``(frame, process(frame), behind)`` in capture order, at the rate the camera delivers.
+
+    A reader thread waits for each camera frame, so the camera (or its trigger) sets the pace,
+    and ``process`` runs in worker threads. The caller's own work (drawing, display) only has to
+    keep up on average: a short stall is absorbed by the queue instead of losing frames.
+
+    Args:
+        cap: Opened capture; do not use it elsewhere until the generator is closed
+        uyvy: See :func:`read_frame`
+        process: Thread-safe function that must not modify the frame
+
+    Yields:
+        The BGR frame, its result, and whether a newer one is already waiting (the caller can then
+        skip drawing to catch up), until the source returns no frame
+    """
+    frames = Queue(maxsize=STREAM_QUEUE)
+    stop = Event()
+    pool = ThreadPoolExecutor(max_workers=STREAM_WORKERS + 1)   # + the reader
+
+    def read() -> None:
+        try:
+            while not stop.is_set():
+                success, frame = read_frame(cap, uyvy)
+                if not success:
+                    break
+                frames.put((frame, pool.submit(process, frame)))
+        finally:
+            frames.put(None)
+
+    reader = pool.submit(read)
+    try:
+        while (item := frames.get()) is not None:
+            frame, result = item[0], item[1].result()
+            newer = frames.queue[0] if not frames.empty() else None
+            yield frame, result, newer is not None and newer[1].done()
+        reader.result()     # re-raise a read error
+    finally:
+        stop.set()
+        while not reader.done():    # unblock a reader waiting on a full queue
+            try:
+                frames.get(timeout=0.02)
+            except Empty:
+                pass
+        pool.shutdown()
+
+
+def write_image(path: str, image: np.ndarray, params: Sequence[int] = ()) -> None:
+    """Write an image in the background; a failed write is logged. Do not modify ``image`` afterwards."""
+    def write() -> None:
+        try:
+            success = cv2.imwrite(path, image, params)
+        except cv2.error as e:
+            logging.error(f"❌ {e}")
+            success = False
+        if not success:
+            logging.error(f"❌ Could not write {path}")
+
+    _image_writer.submit(write)
+
+
 def save_frame(
     original: np.ndarray,
     annotated: Optional[np.ndarray] = None,
@@ -127,10 +202,10 @@ def save_frame(
     os.makedirs(output_dir, exist_ok=True)
     output_path = os.path.join(output_dir, f"{format(frame_id, '06d')}_{timestamp}")
 
-    cv2.imwrite(f"{output_path}.png", original, [cv2.IMWRITE_PNG_COMPRESSION, compression])
+    write_image(f"{output_path}.png", original, [cv2.IMWRITE_PNG_COMPRESSION, compression])
 
     if annotated is not None and id(annotated) != id(original):
-        cv2.imwrite(f"{output_path}_annotated.png", annotated, [cv2.IMWRITE_PNG_COMPRESSION, compression])
+        write_image(f"{output_path}_annotated.png", annotated, [cv2.IMWRITE_PNG_COMPRESSION, compression])
 
     logging.info(f"Saved image-{frame_id} to {output_path}")
     return output_path

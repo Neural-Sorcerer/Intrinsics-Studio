@@ -262,7 +262,8 @@ class DataQualityJudge:
 
     # ──────────────────────────── Evaluation ───────────────────────────
 
-    def _sharpness(self, image: np.ndarray, corners: np.ndarray) -> float:
+    @staticmethod
+    def sharpness(image: np.ndarray, corners: np.ndarray) -> float:
         """Focus score of the board region (variance of Laplacian).
 
         Computed on the board ROI resized to a fixed width so the score is roughly
@@ -305,7 +306,7 @@ class DataQualityJudge:
             A populated :class:`CalibrationSample` (``is_accepted`` / ``reject_reason`` set).
         """
         m = self.compute_metrics(corners)
-        sharpness = self._sharpness(image, corners) if image is not None else -1.0
+        sharpness = self.sharpness(image, corners) if image is not None else -1.0
         sample = CalibrationSample(
             corners=corners, ids=ids, image_path=image_path, timestamp=timestamp,
             x=m["x"], y=m["y"], size=m["size"], skew=m["skew"], rotation=m["rotation"],

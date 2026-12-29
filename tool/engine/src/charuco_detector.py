@@ -599,17 +599,18 @@ class CharucoDetector:
             logging.error(f"❌ Error saving board image: {str(e)}")
             return False
 
-    def run_charuco_pipeline(self, frame: np.ndarray) -> np.ndarray:
+    def run_charuco_pipeline(self, frame: np.ndarray, detection: Optional[tuple] = None) -> np.ndarray:
         """Process a single frame to detect and visualize Charuco board.
 
         Args:
             frame: Input frame to process
+            detection: Result of :meth:`detect_board` for this frame, if already known
         """
         # Fisheye intrinsics work on the raw frame: pose from undistorted points,
         # overlays via cv2.fisheye.projectPoints (see _pose_inputs / _project).
 
         # Detect Charuco board
-        charuco_corners, charuco_ids, marker_corners, marker_ids = self.detect_board(frame)
+        charuco_corners, charuco_ids, marker_corners, marker_ids = detection or self.detect_board(frame)
         
         # Visualization
         if self.args.draw_charuco_markers_cv2:

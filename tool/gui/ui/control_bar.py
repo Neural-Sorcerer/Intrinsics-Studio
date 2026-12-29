@@ -98,6 +98,13 @@ class ControlBar(QFrame):
             self._save.setText("💾  Save frame")
             self._save.setToolTip("Save the current frame into the session folder")
 
+    def reset_collection(self) -> None:
+        """Put the collect button back to "not collecting" without emitting a signal."""
+        self._collect.blockSignals(True)
+        self._collect.setChecked(False)
+        self._collect.blockSignals(False)
+        self._collect.setText("⏺  Start collection")
+
     def set_running(self, running: bool) -> None:
         """
         Enable/disable buttons to match the pipeline state.
@@ -111,9 +118,8 @@ class ControlBar(QFrame):
         self._collect.setEnabled(running and not self._quality_mode)
 
         if not running:
-            for button in (self._pause, self._collect):
-                button.blockSignals(True)
-                button.setChecked(False)
-                button.blockSignals(False)
+            self._pause.blockSignals(True)
+            self._pause.setChecked(False)
+            self._pause.blockSignals(False)
             self._pause.setText("⏸  Pause")
-            self._collect.setText("⏺  Start collection")
+            self.reset_collection()

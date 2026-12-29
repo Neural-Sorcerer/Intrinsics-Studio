@@ -15,10 +15,10 @@ from pathlib import Path
 from datetime import datetime
 
 # === Third-Party Libraries ===
-import cv2
 import numpy as np
 
 # === Local ===
+from utils import util
 from core.config_manager import CollectionSettings, BoardSettings, CameraSettings
 
 __all__ = ["DataCollector", "build_session_dir"]
@@ -47,11 +47,16 @@ def build_session_dir(
 
     Returns:
         The resolved session directory
+
+    Raises:
+        FileExistsError: If the folder already has data, so a session never overwrites another one
     """
     base = Path(output_dir) / session_name
     if auto_timestamp:
         stamp = datetime.now().strftime(_TIMESTAMP_FORMAT)
         base = base.with_name(f"{base.name}_{stamp}")
+    if base.is_dir() and any(base.iterdir()):
+        raise FileExistsError(f"Folder already has data: {base}")
     if create:
         base.mkdir(parents=True, exist_ok=True)
     return base
@@ -115,11 +120,11 @@ class DataCollector:
 
         if self._settings.save_raw_frames:
             primary = self._session_dir / f"{stem}.png"
-            cv2.imwrite(str(primary), raw)
+            util.write_image(str(primary), raw)
 
         if self._settings.save_visualized_frames and annotated is not None:
             vis_path = self._session_dir / f"{stem}_annotated.png"
-            cv2.imwrite(str(vis_path), annotated)
+            util.write_image(str(vis_path), annotated)
             primary = primary or vis_path
 
         if primary is not None:

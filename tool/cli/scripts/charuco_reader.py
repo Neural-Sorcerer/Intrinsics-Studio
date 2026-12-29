@@ -154,14 +154,9 @@ def run_pipeline(args: argparse.Namespace,
     frame_id = 0
 
     # Process video/camera feed
-    while cap.isOpened():
-        success, original = util.read_frame(cap, uyvy)
-
-        if not success:
-            break
-
+    for original, detection, _ in util.stream_frames(cap, uyvy, detector.detect_board):
         # Process frame
-        frame = detector.run_charuco_pipeline(original.copy())
+        frame = detector.run_charuco_pipeline(original.copy(), detection)
 
         # Show the frame
         cv2.imshow(winname, frame)

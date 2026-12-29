@@ -18,6 +18,9 @@ import xml.etree.ElementTree as ET
 import cv2
 import numpy as np
 
+# === Local Modules ===
+from utils.data_judgment import DataQualityJudge
+
 # A view with very few corners barely constrains the model but adds noise; this
 # matches the DataQualityJudge's default `min_corners` so collection and
 # calibration agree on what a usable view is.
@@ -45,17 +48,20 @@ WIDE_FOV_SEED_MAX_VIEWS = 50   # evenly spaced subset: the seed only needs a rou
 class CameraCalibrator:
     """Class for calibrating cameras using Charuco boards."""
 
-    def __init__(self, detector: object = None, fisheye: bool = False, wide_fov: bool = False):
+    def __init__(self, detector: object = None, fisheye: bool = False, wide_fov: bool = False,
+                 min_sharpness: float = 0.0):
         """Initialize the CameraCalibrator.
 
         Args:
             detector: CharucoDetector instance
             fisheye: Whether to use fisheye camera model (default: False for pinhole)
             wide_fov: Fisheye with FoV > ~160 deg: seed K and drop corners too far off-axis
+            min_sharpness: Skip images below this focus score (same score as in collection); 0 disables
         """
         self.detector = detector
         self.fisheye = fisheye
         self.wide_fov = wide_fov
+        self.min_sharpness = min_sharpness
         self._fisheye_guess = None  # initial K for cv2.fisheye.calibrate (wide_fov only)
         self.all_ids = []           # All detected IDs
         self.all_corners = []       # All detected corners
@@ -85,7 +91,7 @@ class CameraCalibrator:
             image_name: Name of the image file (optional)
 
         Returns:
-            True if corners were detected, False otherwise
+            True if the image was added, False if it was skipped
         """
         # Store image size
         if self.image_size is None:
@@ -102,6 +108,12 @@ class CameraCalibrator:
             logging.warning(f"⚠️ Not enough corners detected in image "
                             f"(need ≥ {MIN_CORNERS_PER_VIEW}).")
             return False
+
+        if self.min_sharpness > 0:
+            sharpness = DataQualityJudge.sharpness(image, charuco_corners)
+            if sharpness < self.min_sharpness:
+                logging.info(f"🌫️ Skipped {image_name}: sharpness {sharpness:.0f} < {self.min_sharpness:g}")
+                return False
 
         # Add corners and IDs to lists
         self.all_corners.append(charuco_corners)
@@ -150,7 +162,7 @@ class CameraCalibrator:
             if self.add_calibration_image(image, image_name=os.path.basename(image_file)):
                 count += 1
 
-        logging.info(f"✅ Added {count} images for calibration")
+        logging.info(f"✅ Added {count}/{len(image_files)} images for calibration")
         return count
 
     def calibrate(self) -> bool:
